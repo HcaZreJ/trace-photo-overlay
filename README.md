@@ -4,7 +4,7 @@
 
 **在线使用**：<https://hcazrej.github.io/trace-photo-overlay/>
 
-![示例](./assets/demo.png)
+<img src="./assets/demo.png" alt="示例" width="420">
 
 上图用一趟环太湖骑行的 4 段 fit（398.3 km / +457 m）当轨迹、9 张灰底当占位照片，示意工具的输出结构。真实使用时把灰底换成你自己的骑行/徒步/跑步照片。
 
