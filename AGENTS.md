@@ -20,6 +20,6 @@
 ## 本 repo 铁律
 
 1. **`index.html` 是唯一交付物，浏览器直接打开就能跑。** 不引入构建步骤、不引入包管理器、不引入运行时的外部网络请求（第三方库 vendored 进仓库，字体以 base64 内联进 CSS）。
-2. **纯函数双份实现要同步。** `core.mjs` / `fit.mjs` 在 Node 下单测，`index.html` 的内联脚本持有同算法的副本。改动任一侧的算法，同步另一侧，并跑 `node --test core.test.mjs fit.test.mjs`。
-3. **改 UI 先读 `PATTERNS.md` 的「UI 信息层级纪律」。** 每个视觉差异都要能说出它编码了哪个信息差异；UI 文案按同一节的文案纪律写。
+2. **纯函数双份实现要同步。** `core.mjs` / `fit.mjs` 在 Node 下单测，`index.html` 的内联脚本持有同算法的副本。改动任一侧的算法，同步另一侧，并跑 `node --test core.test.mjs fit.test.mjs tests/visible/color-space.test.mjs tests/hidden/color-space.test.mjs`。
+3. **改 UI 先读 `PATTERNS.md` 的「UI 信息层级纪律」。** 每个视觉差异都要能说出它编码了哪个信息差异；UI 文案按同一节的文案纪律写。改完跑 `node --test tests/layout.test.mjs` —— 换行与溢出在文本层面不可见，静态断言全绿不代表布局是对的，必须量真实几何。
 4. **push 到 `main` 即发布生产。** GitHub Pages 从 `main` 根目录直接托管，没有构建和审核环节。

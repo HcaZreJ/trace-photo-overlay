@@ -14,7 +14,8 @@
 | 多文件按顺序首尾拼接成一条轨迹（码表分段记录的多日长途） | 已上线 |
 | 九宫格照片：批量上传、点单格上传、拖文件进格、格间拖动交换、单格移除、全部清空 | 已上线 |
 | HEIC / iPhone 实况照片浏览器内解码成 JPG（Web Worker 并行） | 已上线 |
-| 轨迹线条样式：颜色（色板 + 取色器 + hex）、线宽、透明度 | 已上线 |
+| 轨迹线条样式：颜色（7 色预设 + 自定义取色器）、线宽、透明度 | 已上线 |
+| 自定义取色器：饱和明度面板 + 色相条 + 吸管 + HEX/RGB/HSL 常显分段，模式跨次打开保留 | 已上线 |
 | 文字叠加：指定格 + 标题 + 日期 + 5 项指标 + 字体 / 位置 / 对齐 / 颜色 / 描边 / 透明度 | 已上线 |
 | 指标自动计算（距离 / 时长 / 均速 / 配速 / 爬升），可手填覆盖 | 已上线 |
 | 左侧实时预览（3×3，恒 1:1 居中裁切，等于朋友圈网格的样子） | 已上线 |
@@ -44,9 +45,10 @@
 | 文件 | 职责 |
 |---|---|
 | `index.html` | 全部 UI：内联 CSS（`<style>`）、HTML 结构、内联脚本（DOM 事件、canvas 合成、HEIC 解码调度、ZIP 下载）。同时持有 `core.mjs` / `fit.mjs` 全部纯函数的同算法副本 |
-| `core.mjs` | 纯逻辑：Web Mercator 投影、Haversine 距离、运动时长 / 均速 / 配速 / 爬升、Catmull-Rom 平滑、轨迹投影到正方形画布、GeoJSON 与纯文本坐标提取、文字块水平布局、STORE 模式 ZIP 打包 |
+| `core.mjs` | 纯逻辑：Web Mercator 投影、Haversine 距离、运动时长 / 均速 / 配速 / 爬升、Catmull-Rom 平滑、轨迹投影到正方形画布、GeoJSON 与纯文本坐标提取、文字块水平布局、STORE 模式 ZIP 打包、颜色空间互转（HEX / RGB / HSL / HSV，供取色器使用） |
 | `fit.mjs` | 最小 FIT 二进制解析器，只读 record 消息（global msg 20）的经纬度、海拔、时间戳 |
 | `core.test.mjs` / `fit.test.mjs` | 上述两个模块的 Node 原生测试 |
+| `tests/` | 对 `index.html` 的静态断言（`visible` / `hidden`）、`core.mjs` 颜色函数的测试、`layout.test.mjs` 的真实几何断言 |
 | `heic2any.min.js` | vendored 第三方库，HEIC/HEIF 解码 |
 | `sample-ride.gpx` / `sample-route.gpx` | 手动测试用的示例轨迹 |
 | `assets/demo.png` | README 演示图 |

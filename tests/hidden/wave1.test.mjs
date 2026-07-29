@@ -104,8 +104,21 @@ function colorOf(body) {
   return norm(prop(body, 'color'));
 }
 
+/* 间距与字号一律走 :root 的 token，断言要能把 var(--x) 解回数值再比大小，
+   否则一改用 token 就全部落空。链式引用（token 指向另一个 token）最多解 5 层。 */
+function resolveVars(v) {
+  let out = v || '';
+  for (let i = 0; i < 5 && /var\(/.test(out); i++) {
+    out = out.replace(/var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)/g, (whole, name) => {
+      const m = bodyFor(':root').match(new RegExp(`${name}\\s*:\\s*([^;}]+)`));
+      return m ? m[1].trim() : whole;
+    });
+  }
+  return out;
+}
+
 function pxOf(v) {
-  const m = (v || '').match(/(\d+(?:\.\d+)?)px/);
+  const m = resolveVars(v).match(/(\d+(?:\.\d+)?)px/);
   return m ? Number(m[1]) : null;
 }
 
@@ -632,17 +645,21 @@ test('wave1_错误行show时显示', () => {
   );
 });
 
-test('wave1_红色只出现在错误行', () => {
+/* 红色的允许出处：全部是「出错了」的表面。
+   .err-row / #trackError = 轨迹解析失败提示；.cp-invalid = 取色器里输入的颜色值不合法。 */
+const RED_ALLOWED = /\.err-row|#trackerror|\.cp-invalid/;
+
+test('wave1_红色只出现在报错的地方', () => {
   const violations = RULES.filter((r) => {
     if (!RED.test(r.body)) return false;
     const members = looseSelectors(r.selector);
     if (members.every((s) => s === ':root')) return false; // token 声明本身
-    return !members.every((s) => /\.err-row|#trackerror/.test(s));
+    return !members.every((s) => RED_ALLOWED.test(s));
   }).map((r) => `${r.selector} { ${r.body.replace(/\s+/g, ' ').trim()} }`);
   assert.deepEqual(
     violations,
     [],
-    '§3.1：--danger / #f87171 的唯一出处是轨迹解析失败的错误行；下列规则也在用红：' +
+    '§3.1：--danger / #f87171 只用于报错（轨迹解析失败、取色器输入非法）；下列规则也在用红：' +
       violations.join(' ｜ ')
   );
 });
@@ -739,8 +756,8 @@ test('wave1_加文字卡子组间距大于组内行距', () => {
   const outerGap = pxOf(prop(outer, 'gap') || prop(outer, 'row-gap'));
   assert.equal(
     outerGap,
-    16,
-    `§3.6：.text-fields 的子组之间应为 16px，实际 gap=${prop(outer, 'gap') || '未声明'}`
+    24,
+    `子组之间应为 --sp-group（24px），实际 gap=${prop(outer, 'gap') || '未声明'}`
   );
 
   const inner = bodyFor('.field-group');
@@ -749,9 +766,10 @@ test('wave1_加文字卡子组间距大于组内行距', () => {
     '§3.6：子组要有自己的容器（.field-group）承载组内行距，否则组间与组内共用同一个 gap'
   );
   const innerGap = pxOf(prop(inner, 'gap') || prop(inner, 'row-gap'));
-  assert.ok(
-    innerGap !== null && innerGap >= 8 && innerGap <= 10,
-    `§3.4：子组内行距应为 8–10px，实际 gap=${prop(inner, 'gap') || '未声明'}`
+  assert.equal(
+    innerGap,
+    12,
+    `子组内行距应为 --sp-field（12px），实际 gap=${prop(inner, 'gap') || '未声明'}`
   );
   assert.ok(
     outerGap / innerGap >= 1.5,

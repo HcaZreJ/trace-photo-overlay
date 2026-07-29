@@ -15,6 +15,11 @@
   --radius:14px; --card-max:520px; color-scheme:dark;
   /* 字阶：header 之外只有标题 / 正文 / 辅注三阶 */
   --fs-title:15px; --fs-body:13px; --fs-note:12px;
+  /* 间距阶梯。关键比值是 --sp-field 对 --sp-group = 2×：子组之间没有边框，
+     分组完全靠间距承载。步骤卡之间的分组由边框与背景承载，间距不再重复表达同一件事。 */
+  --sp-label:6px; --sp-inline:8px; --sp-field:12px; --sp-group:24px; --sp-card:20px;
+  /* 控件行栅格的标签列宽，容得下最长的 label「透明度」 */
+  --label-w:52px;
   /* 组件样式别名，复用现有 CSS */
   --card:var(--panel); --border:var(--line); --text:var(--fg); --sub:var(--dim); --muted:#6b746e;
 }
@@ -52,8 +57,8 @@ h1{font-size:18px;font-weight:800;letter-spacing:.3px}
 .stage-hint b{color:var(--fg)}
 @media(max-width:820px){.stage-hint{display:none}}
 
-/* 右：材料栏 —— 步骤卡之间 18px，卡内分组只靠间距 */
-.controls{display:flex;flex-direction:column;gap:18px;min-width:0}
+/* 右：材料栏 —— 步骤卡之间靠边框分组，卡内分组靠间距 */
+.controls{display:flex;flex-direction:column;gap:var(--sp-card);min-width:0}
 .section{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
 
 /* 步骤卡标题行：标题 + 「可选」pill + 右侧 ghost 清除动作 */
@@ -81,24 +86,82 @@ h1{font-size:18px;font-weight:800;letter-spacing:.3px}
 .dropzone .big{font-size:var(--fs-body);font-weight:600;color:var(--text)}
 .dropzone .small{font-size:var(--fs-note);color:var(--muted);margin-top:5px}
 
-/* 轨迹区 */
-.track-body{display:none;gap:16px;align-items:center;flex-wrap:wrap}
+/* 轨迹区 —— 缩略图与统计竖排是声明，不是宽度不够 wrap 出来的副产品 */
+.track-body{display:none;flex-direction:column;align-items:stretch;gap:var(--sp-field)}
 .track-body.show{display:flex}
 #trackThumb{width:160px;height:160px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid var(--border);flex:none}
-.track-meta{flex:1;min-width:200px}
+.track-meta{display:flex;flex-direction:column;gap:var(--sp-field);min-width:0}
 .track-meta .fmt{font-size:var(--fs-note);color:var(--sub)}
 .track-meta .fmt b{color:var(--fg)}
-.ctrl-row{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:var(--fs-body);color:var(--sub);flex-wrap:wrap}
-.ctrl-row input[type=range]{min-width:120px}
-@media(max-width:820px){.track-body.show{flex-direction:column;align-items:stretch}}
-.ctrl-row label{min-width:42px}
-input[type=range]{flex:1;accent-color:var(--accent)}
+
+/* 控件行三列栅格：标签 | 主控件（弹性）| 读数（固定宽）。
+   同一模板让三行的 label 左边界、主控件左右边界、读数右边界各自对齐成一列——
+   「同级同装」由列定义强制。列 2 是 1fr 永远吸收剩余宽度，宽度溢出换行在结构上不可能发生。 */
+.field-row{display:grid;grid-template-columns:var(--label-w) 1fr auto;align-items:center;
+  column-gap:var(--sp-inline);font-size:var(--fs-body);color:var(--sub)}
+/* 不属于任何并列组的独立行，标签列按自身文字宽度收放 */
+.field-row.wide-label{grid-template-columns:auto 1fr auto}
+/* 两个子组并排：位置|对齐 联动，文字色|描边色 同类。
+   列间距用组间距而非行内间距——两列是两个子组，不是同一行内的相邻控件。 */
+.duo{display:grid;grid-template-columns:1fr 1fr;column-gap:var(--sp-group);align-items:center}
+/* 标签列宽与 .field-row 取同一个值，两种行的控件左边界才对齐成一条线 */
+.duo > *{display:grid;grid-template-columns:var(--label-w) 1fr;align-items:center;column-gap:var(--sp-inline);min-width:0}
+.duo .sl{color:var(--sub);font-size:var(--fs-body)}
+input[type=range]{width:100%;min-width:0;accent-color:var(--accent)}
 input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-radius:8px;background:none;cursor:pointer;padding:2px;flex:none}
-.hex{width:84px;flex:none;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:8px;font-size:var(--fs-body);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.swatches{display:flex;gap:8px}
-.swatch{width:22px;height:22px;border-radius:6px;cursor:pointer;border:2px solid transparent}
+/* 颜色控件：28px 色块按钮打开取色器，右侧只读灰字显示当前值。
+   HEX 的唯一输入入口在取色器弹层内。 */
+.color-ctl{position:relative;display:flex;align-items:center;gap:var(--sp-label);min-width:0}
+/* 轨迹颜色行里，取色器按钮紧挨着 7 个预设色块，两者都是小色块容易混成一排。
+   拉开到组间距（8+16=24px，是色块间距 6px 的 4 倍），让「预设」与「当前颜色」读成两组。 */
+.field-row > .color-ctl{margin-left:16px}
+.color-hex{font-size:var(--fs-note);color:var(--dim);letter-spacing:.04em;font-variant-numeric:tabular-nums;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+/* 色板：7 格弹性，随列宽伸缩，永不挤压变形 */
+.swatches{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;min-width:0}
+.swatch{aspect-ratio:1;border-radius:6px;cursor:pointer;border:2px solid transparent}
 .swatch.on{border-color:#fff}
-.file-list{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+
+/* 自定义取色器 —— 原生 input[type=color] 隐藏后仅作状态载体，input 事件照常派发。
+   HEX/RGB/HSL 模式切换常显在弹层里，不藏进需要点开才看得到的下拉。 */
+.native-color-hidden{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.cp-swatch{display:block;width:28px;height:28px;flex-shrink:0;padding:0;border:1px solid var(--border);
+  border-radius:6px;cursor:pointer;background:#000;transition:.15s}
+.cp-swatch:hover{border-color:var(--dim)}
+.cp-popup{position:absolute;z-index:1000;width:260px;padding:12px;background:var(--panel);
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.6);user-select:none}
+.cp-popup[hidden]{display:none}
+.cp-sv{position:relative;width:100%;height:160px;border-radius:6px;overflow:hidden;cursor:crosshair;margin-bottom:10px}
+.cp-sv-canvas{display:block;width:100%;height:100%}
+.cp-sv-cursor{position:absolute;width:14px;height:14px;border:2px solid #fff;border-radius:50%;
+  box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none;transform:translate(-50%,-50%);top:0;left:0}
+.cp-hue{position:relative;width:100%;height:12px;border-radius:6px;overflow:hidden;cursor:pointer;margin-bottom:10px}
+.cp-hue-canvas{display:block;width:100%;height:100%}
+.cp-hue-cursor{position:absolute;top:-2px;bottom:-2px;width:4px;border:2px solid #fff;border-radius:3px;
+  box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none;transform:translateX(-50%);left:0}
+.cp-tools{display:flex;align-items:center;gap:var(--sp-inline);margin-bottom:10px}
+.cp-eyedropper{width:32px;height:32px;flex-shrink:0;border:1px solid var(--border);border-radius:6px;
+  background:rgba(255,255,255,.05);color:var(--text);cursor:pointer;display:grid;place-items:center;padding:0}
+.cp-eyedropper:hover{background:rgba(255,255,255,.1)}
+.cp-eyedropper svg{width:15px;height:15px}
+.cp-swatch-preview{flex:1;height:32px;border:1px solid var(--border);border-radius:6px;background:#000}
+/* 模式分段：选中态与页面其它「当前选中」同一样式（fg 反白），同一含义同一样式 */
+.cp-seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;margin-bottom:10px}
+.cp-seg-opt{position:relative;flex:1;display:flex;align-items:center;justify-content:center;padding:7px 0;
+  font-size:var(--fs-note);color:var(--dim);cursor:pointer;background:#0d0f0e;transition:.15s;letter-spacing:.04em}
+.cp-seg-opt:not(:last-child){border-right:1px solid var(--line)}
+.cp-seg-opt:hover{color:var(--fg)}
+.cp-seg-opt input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.cp-seg-opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
+.cp-inputs{display:flex;gap:6px}
+.cp-inputs .cp-input-group{flex:1;display:flex;flex-direction:column;gap:3px;align-items:center;min-width:0}
+.cp-inputs .cp-input-group label{font-size:var(--fs-note);color:var(--dim);letter-spacing:.05em}
+.cp-inputs input{width:100%;padding:6px;border:1px solid var(--border);border-radius:6px;
+  background:rgba(255,255,255,.05);color:var(--text);font-size:var(--fs-note);text-align:center;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.cp-inputs input.cp-hex-input{text-align:left;padding:6px 8px;font-size:var(--fs-body)}
+.cp-inputs input.cp-invalid{border-color:var(--danger)}
+.file-list{display:flex;flex-direction:column;gap:var(--sp-inline)}
 .file-row{display:flex;align-items:center;gap:8px;font-size:var(--fs-note);background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:8px;padding:5px 8px}
 .file-row .seq{width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-weight:700;font-size:11px;display:grid;place-items:center;flex:none}
 .file-row .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -107,7 +170,8 @@ input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-r
 .file-row button:hover{background:rgba(255,255,255,.16)}
 
 /* 按钮与分段控件 */
-.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+/* 批量上传按钮所在的一行（另含一个 hidden 的 file input，无盒子） */
+.toolbar{margin-bottom:var(--sp-field)}
 .btn{border:1px solid var(--border);background:rgba(255,255,255,.05);color:var(--text);
   padding:9px 16px;border-radius:10px;font-size:var(--fs-body);font-weight:600;cursor:pointer;transition:.15s}
 .btn:hover{background:rgba(255,255,255,.1)}
@@ -133,7 +197,7 @@ input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-r
 .cellpick button:hover{border-color:var(--dim)}
 .cellpick.off{opacity:.4;pointer-events:none}
 /* 选中态统一反白：seg 选中项与选格器选中格同一含义同一样式 */
-.seg button.on,.cellpick button.on{background:var(--fg);color:var(--bg);font-weight:700}
+.seg button.on,.cellpick button.on,.cp-seg-opt.on{background:var(--fg);color:var(--bg);font-weight:700}
 
 /* 九宫格 */
 .grid9{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;border-radius:12px}
@@ -155,17 +219,16 @@ input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-r
 /* 加文字卡 */
 .switch-row{display:flex;align-items:center;gap:8px;font-size:var(--fs-body);cursor:pointer;user-select:none;color:var(--text)}
 .switch-row input{width:18px;height:18px;accent-color:var(--fg)}
-/* 卡内分组只靠间距：子组之间 16px，子组内行距 10px */
-.text-fields{margin-top:16px;display:none;flex-direction:column;gap:16px}
+/* 卡内分组只靠间距：子组之间 --sp-group，子组内行距 --sp-field，比值 2× */
+.text-fields{margin-top:var(--sp-group);display:none;flex-direction:column;gap:var(--sp-group)}
 .text-fields.show{display:flex}
-.field-group{display:flex;flex-direction:column;gap:10px}
+.field-group{display:flex;flex-direction:column;gap:var(--sp-field)}
 .text-fields > input[type=text],.field-group > input[type=text]{width:100%;background:rgba(255,255,255,.05);
   border:1px solid var(--border);color:var(--text);padding:10px 12px;border-radius:10px;font-size:var(--fs-body);font-family:inherit}
 .text-fields input::placeholder{color:var(--muted)}
-.text-fields .ctrl-row select{flex:1;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text);padding:9px 12px;border-radius:10px;font-size:var(--fs-body);font-family:inherit;cursor:pointer}
-.style-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.style-row .sl{color:var(--sub);font-size:var(--fs-body);flex:none}
-.style-row select{background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text);padding:7px 9px;border-radius:8px;font-size:var(--fs-body);font-family:inherit;cursor:pointer}
+/* 下拉在栅格里一律填满所属列，宽度由列定义决定而非由最长选项文字撑开 */
+.field-row select,.duo select{width:100%;min-width:0;background:rgba(255,255,255,.05);border:1px solid var(--border);
+  color:var(--text);padding:8px 10px;border-radius:8px;font-size:var(--fs-body);font-family:inherit;cursor:pointer}
 .metrics-hint{font-size:var(--fs-note);color:var(--muted)}
 .metrics-grid{display:flex;flex-direction:column;gap:8px}
 .metric-row{display:flex;align-items:center;gap:8px;font-size:var(--fs-body);cursor:pointer}
@@ -284,19 +347,21 @@ input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-r
         <div class="track-meta">
           <div class="fmt">共 <b id="trackFileCount">0</b> 段 · <b id="trackPts">0</b> 个轨迹点</div>
           <div class="file-list" id="fileList"></div>
-          <div class="ctrl-row">
+          <div class="field-row">
             <label>颜色</label>
-            <div class="swatches" id="swatches"></div>
-            <input type="color" id="trackColor" value="#fb923c">
-            <input type="text" id="trackColorHex" class="hex" value="#fb923c">
+            <div class="swatches" id="swatches" role="group" aria-label="轨迹线条预设颜色"></div>
+            <span class="color-ctl">
+              <input type="color" id="trackColor" value="#fb923c" aria-label="轨迹线条颜色">
+              <span class="color-hex" id="trackColorHex">#FB923C</span>
+            </span>
           </div>
-          <div class="ctrl-row">
-            <label>线宽</label>
+          <div class="field-row">
+            <label for="trackWidth">线宽</label>
             <input type="range" id="trackWidth" min="4" max="40" value="14">
             <input type="number" id="trackWidthV" class="val" min="4" max="40" step="1" value="14" aria-label="线宽数值">
           </div>
-          <div class="ctrl-row">
-            <label>透明度</label>
+          <div class="field-row">
+            <label for="trackOpacity">透明度</label>
             <input type="range" id="trackOpacity" min="10" max="100" value="100">
             <input type="number" id="trackOpacityV" class="val" min="10" max="100" step="1" value="100" aria-label="轨迹透明度数值">
           </div>
@@ -312,7 +377,7 @@ input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-r
       </div>
       <label class="switch-row"><input type="checkbox" id="textEnable">在一张照片上加文字</label>
       <div class="text-fields" id="textFields">
-        <div class="ctrl-row"><label>加在哪一格</label><div class="cellpick" id="cellPick" role="group" aria-label="加在哪一格"></div></div>
+        <div class="field-row wide-label"><label>加在哪一格</label><div class="cellpick" id="cellPick" role="group" aria-label="加在哪一格"></div></div>
         <!-- 子组·写什么 -->
         <div class="field-group">
           <input type="text" id="textTitle" placeholder="标题，如：环青海湖（可留空）">
@@ -322,26 +387,46 @@ input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-r
         </div>
         <!-- 子组·长什么样 -->
         <div class="field-group">
-          <div class="style-row">
-            <span class="sl">字体</span>
+          <!-- 字体独占一行：唯一影响字形的维度，且选项文字最长，独占才不被截断 -->
+          <div class="field-row">
+            <label class="sl" for="textFont">字体</label>
             <select id="textFont">
               <option value='Inter,"PingFang SC","Microsoft YaHei",sans-serif'>Inter · Strava 同款</option>
               <option value='Oswald,"PingFang SC","Microsoft YaHei",sans-serif'>Oswald · 窄体</option>
               <option value='Nunito,"Yuanti SC","PingFang SC",sans-serif'>Nunito · 圆润</option>
             </select>
-            <span class="sl">位置</span>
-            <select id="textHpos"><option value="left">靠左</option><option value="center">居中</option><option value="right">靠右</option></select>
-            <span class="sl">对齐</span>
-            <select id="textAlign"><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select>
           </div>
-          <div class="style-row">
-            <span class="sl">文字</span>
-            <input type="color" id="textColorPick" value="#ffffff">
-            <input type="text" id="textColorHex" class="hex" value="#ffffff">
-            <span class="sl">描边</span>
-            <input type="color" id="strokeColorPick" value="#000000">
-            <input type="text" id="strokeColorHex" class="hex" value="#000000">
-            <span class="sl">透明度</span>
+          <!-- 位置与对齐并排：对齐选项随位置联动，并排让这层关系看得见 -->
+          <div class="duo">
+            <span>
+              <label class="sl" for="textHpos">位置</label>
+              <select id="textHpos"><option value="left">靠左</option><option value="center">居中</option><option value="right">靠右</option></select>
+            </span>
+            <span>
+              <label class="sl" for="textAlign">对齐</label>
+              <select id="textAlign"><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select>
+            </span>
+          </div>
+          <!-- 文字色与描边色并排：同类，并排可对比 -->
+          <div class="duo">
+            <span>
+              <label class="sl">文字</label>
+              <span class="color-ctl">
+                <input type="color" id="textColorPick" value="#ffffff" aria-label="文字颜色">
+                <span class="color-hex" id="textColorHex">#FFFFFF</span>
+              </span>
+            </span>
+            <span>
+              <label class="sl">描边</label>
+              <span class="color-ctl">
+                <input type="color" id="strokeColorPick" value="#000000" aria-label="描边颜色">
+                <span class="color-hex" id="strokeColorHex">#000000</span>
+              </span>
+            </span>
+          </div>
+          <!-- 与轨迹卡的透明度行共用 .field-row 模板，像素级同装 -->
+          <div class="field-row">
+            <label for="textOpacity">透明度</label>
             <input type="range" id="textOpacity" min="10" max="100" value="100">
             <input type="number" id="textOpacityV" class="val" min="10" max="100" step="1" value="100" aria-label="文字透明度数值">
           </div>
@@ -1186,7 +1271,8 @@ function init(){
   const sw=$('swatches');
   SWATCH_COLORS.forEach(col=>{
     const d=document.createElement('div'); d.className='swatch'; d.style.background=col; d.dataset.col=col;
-    d.addEventListener('click',()=>{ $('trackColor').value=col; $('trackColorHex').value=col; syncSwatch(); rebuildOverlay(); renderTrackThumb(); updatePreview(); });
+    // 所有改色路径都统一走原生 input 的 input 事件：hex 灰字、取色器色块、预览各自监听同一个事件
+    d.addEventListener('click',()=>{ const pick=$('trackColor'); pick.value=col; pick.dispatchEvent(new Event('input',{bubbles:true})); });
     sw.appendChild(d);
   });
   syncSwatch();
@@ -1196,9 +1282,9 @@ function init(){
   $('trackInput').addEventListener('change',e=>{ if(e.target.files.length) loadTrackFiles(Array.from(e.target.files)); e.target.value=''; });
   bindDrop($('trackDrop'),f=>/\.(gpx|kml|geojson|json|tcx|xml|csv|txt|fit)$/i.test(f.name),fs=>loadTrackFiles(fs));
   $('fileList').addEventListener('click',e=>{ const b=e.target.closest('button[data-act]'); if(b) trackFileAction(b.dataset.act,+b.dataset.i); });
-  bindColorPair('trackColor','trackColorHex',()=>{ syncSwatch(); rebuildOverlay(); renderTrackThumb(); updatePreview(); });
-  bindColorPair('textColorPick','textColorHex',v=>{ textOverlay.textColor=v; updatePreview(); });
-  bindColorPair('strokeColorPick','strokeColorHex',v=>{ textOverlay.strokeColor=v; updatePreview(); });
+  bindColorDisplay('trackColor','trackColorHex',()=>{ syncSwatch(); rebuildOverlay(); renderTrackThumb(); updatePreview(); });
+  bindColorDisplay('textColorPick','textColorHex',v=>{ textOverlay.textColor=v; updatePreview(); });
+  bindColorDisplay('strokeColorPick','strokeColorHex',v=>{ textOverlay.strokeColor=v; updatePreview(); });
   bindRangeNumber('trackWidth','trackWidthV',debounce(()=>{ rebuildOverlay(); renderTrackThumb(); updatePreview(); },120));
   bindRangeNumber('trackOpacity','trackOpacityV',()=>{ trackOpacity=+$('trackOpacity').value/100; renderTrackThumb(); updatePreview(); });
   $('trackClear').addEventListener('click',clearTrack);
@@ -1299,14 +1385,586 @@ function bindRangeNumber(rangeId,numId,onChange){
   n.addEventListener('input',()=>{ const v=parseFloat(n.value); if(!isNaN(v)){ r.value=clamp(v); onChange(+r.value); } });
   n.addEventListener('change',()=>{ let v=parseFloat(n.value); if(isNaN(v)) v=+r.value; v=clamp(v); n.value=v; r.value=v; onChange(+r.value); });
 }
-// 色块选择器 ↔ hex 文本框 双向联动
-function bindColorPair(pickId,hexId,apply){
-  const pick=$(pickId), hex=$(hexId);
-  pick.addEventListener('input',()=>{ hex.value=pick.value; apply(pick.value); });
-  hex.addEventListener('input',()=>{ let v=hex.value.trim(); if(v&&!v.startsWith('#')) v='#'+v; if(/^#[0-9a-fA-F]{6}$/.test(v)){ pick.value=v; apply(v); } });
+// 颜色状态 → 只读 hex 灰字。改色的唯一入口是取色器弹层，这里只负责显示当前值。
+function bindColorDisplay(pickId,hexId,apply){
+  const pick=$(pickId), out=$(hexId);
+  const show=()=>{ out.textContent=String(pick.value||'').toUpperCase(); };
+  pick.addEventListener('input',()=>{ show(); apply(pick.value); });
+  show();
 }
 
 init();
+
+/* ==================== 颜色空间转换（HEX / RGB / HSL / HSV 互转）（core.mjs 权威，已 node:test 覆盖） ==================== */
+function parseHex(hex) {
+  if (typeof hex !== 'string') {
+    throw new TypeError('parseHex: hex must be a string');
+  }
+  let s = hex.charAt(0) === '#' ? hex.slice(1) : hex;
+  if (s.length !== 3 && s.length !== 6) {
+    throw new RangeError('parseHex: hex must be 3 or 6 hex digits');
+  }
+  if (!/^[0-9a-fA-F]+$/.test(s)) {
+    throw new RangeError('parseHex: invalid hex digit');
+  }
+  if (s.length === 3) {
+    s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+  }
+  const r = parseInt(s.slice(0, 2), 16);
+  const g = parseInt(s.slice(2, 4), 16);
+  const b = parseInt(s.slice(4, 6), 16);
+  return { r, g, b };
+}
+
+function formatHex(r, g, b) {
+  if (typeof r !== 'number' || typeof g !== 'number' || typeof b !== 'number') {
+    throw new TypeError('formatHex: r/g/b must be numbers');
+  }
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    throw new RangeError('formatHex: r/g/b must be finite');
+  }
+  const cr = Math.round(r < 0 ? 0 : r > 255 ? 255 : r);
+  const cg = Math.round(g < 0 ? 0 : g > 255 ? 255 : g);
+  const cb = Math.round(b < 0 ? 0 : b > 255 ? 255 : b);
+  return '#' + cr.toString(16).padStart(2, '0') + cg.toString(16).padStart(2, '0') + cb.toString(16).padStart(2, '0');
+}
+
+function rgbToHsl(r, g, b) {
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    throw new RangeError('rgbToHsl: r/g/b must be finite');
+  }
+  const rr = r / 255, gg = g / 255, bb = b / 255;
+  const max = Math.max(rr, gg, bb);
+  const min = Math.min(rr, gg, bb);
+  const l = (max + min) / 2;
+  let h = 0, s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l < 0.5 ? d / (max + min) : d / (2 - max - min);
+    if (max === rr) {
+      h = (gg - bb) / d + (gg < bb ? 6 : 0);
+    } else if (max === gg) {
+      h = (bb - rr) / d + 2;
+    } else {
+      h = (rr - gg) / d + 4;
+    }
+    h *= 60;
+  }
+  const H = ((Math.round(h) % 360) + 360) % 360;
+  return { h: H, s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+
+function hslToRgb(h, s, l) {
+  if (!Number.isFinite(h) || !Number.isFinite(s) || !Number.isFinite(l)) {
+    throw new RangeError('hslToRgb: h/s/l must be finite');
+  }
+  const H = ((h % 360) + 360) % 360;
+  const S = (s < 0 ? 0 : s > 100 ? 100 : s) / 100;
+  const L = (l < 0 ? 0 : l > 100 ? 100 : l) / 100;
+  let r, g, b;
+  if (S === 0) {
+    r = g = b = L;
+  } else {
+    const q = L < 0.5 ? L * (1 + S) : L + S - L * S;
+    const p = 2 * L - q;
+    const hk = H / 360;
+    const hue2rgb = (t) => {
+      let tt = t;
+      if (tt < 0) tt += 1;
+      if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    r = hue2rgb(hk + 1 / 3);
+    g = hue2rgb(hk);
+    b = hue2rgb(hk - 1 / 3);
+  }
+  return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
+}
+
+function rgbToHsv(r, g, b) {
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    throw new RangeError('rgbToHsv: r/g/b must be finite');
+  }
+  const rr = r / 255, gg = g / 255, bb = b / 255;
+  const max = Math.max(rr, gg, bb);
+  const min = Math.min(rr, gg, bb);
+  const v = max;
+  const d = max - min;
+  const s = max === 0 ? 0 : d / max;
+  let h = 0;
+  if (max !== min) {
+    if (max === rr) {
+      h = (gg - bb) / d + (gg < bb ? 6 : 0);
+    } else if (max === gg) {
+      h = (bb - rr) / d + 2;
+    } else {
+      h = (rr - gg) / d + 4;
+    }
+    h *= 60;
+  }
+  const H = ((h % 360) + 360) % 360;
+  return { h: H, s, v };
+}
+
+function hsvToRgb(h, s, v) {
+  if (!Number.isFinite(h) || !Number.isFinite(s) || !Number.isFinite(v)) {
+    throw new RangeError('hsvToRgb: h/s/v must be finite');
+  }
+  const H = ((h % 360) + 360) % 360;
+  const S = s < 0 ? 0 : s > 1 ? 1 : s;
+  const V = v < 0 ? 0 : v > 1 ? 1 : v;
+  const c = V * S;
+  const hh = H / 60;
+  const x = c * (1 - Math.abs((hh % 2) - 1));
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (hh < 1) { r1 = c; g1 = x; b1 = 0; }
+  else if (hh < 2) { r1 = x; g1 = c; b1 = 0; }
+  else if (hh < 3) { r1 = 0; g1 = c; b1 = x; }
+  else if (hh < 4) { r1 = 0; g1 = x; b1 = c; }
+  else if (hh < 5) { r1 = x; g1 = 0; b1 = c; }
+  else { r1 = c; g1 = 0; b1 = x; }
+  const m = V - c;
+  return {
+    r: Math.round((r1 + m) * 255),
+    g: Math.round((g1 + m) * 255),
+    b: Math.round((b1 + m) * 255)
+  };
+}
+
+/* ==================== 自定义取色器 ====================
+   遍历页面上的 input[type=color] 自动接管：隐藏原生控件、插入色块按钮、
+   点击打开自绘弹层。原生 input 保留为状态载体，input / change 事件照常派发。 */
+(() => {
+  const SV_W = 236, SV_H = 160, HUE_W = 236, HUE_H = 12;
+  const state = {
+    popup: null,
+    svCanvas: null, svCtx: null, svCursor: null,
+    hueCanvas: null, hueCtx: null, hueCursor: null,
+    swatchPreview: null,
+    modeTabs: null,
+    inputsWrap: null,
+    eyedropperBtn: null,
+    targetInput: null,
+    swatch: null,
+    mode: 'hex',
+    currentRgb: { r: 0, g: 0, b: 0 },
+    currentHsv: { h: 0, s: 0, v: 0 },
+    dragging: null,
+    open: false,
+  };
+
+  function readSavedMode(){
+    try { const v = localStorage.getItem('colorPickerMode'); if(v==='hex'||v==='rgb'||v==='hsl') return v; } catch(_){}
+    return 'hex';
+  }
+
+  function buildPopup(){
+    const popup = document.createElement('div');
+    popup.className = 'cp-popup';
+    popup.setAttribute('role','dialog');
+    popup.setAttribute('aria-label','颜色选择器');
+    popup.hidden = true;
+    popup.innerHTML =
+      '<div class="cp-sv"><canvas class="cp-sv-canvas"></canvas><div class="cp-sv-cursor"></div></div>' +
+      '<div class="cp-hue"><canvas class="cp-hue-canvas"></canvas><div class="cp-hue-cursor"></div></div>' +
+      '<div class="cp-tools">' +
+        '<button type="button" class="cp-eyedropper" title="吸管取色" aria-label="吸管取色">' +
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" ' +
+          'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M10.5 2.5a2 2 0 0 1 3 3L11 8l-3-3 2.5-2.5Z"/>' +
+          '<path d="M8 5 2.8 10.2a1.8 1.8 0 0 0-.5 1L2 13.2a.7.7 0 0 0 .8.8l2-.3a1.8 1.8 0 0 0 1-.5L11 8"/>' +
+          '</svg></button>' +
+        '<div class="cp-swatch-preview" aria-hidden="true"></div>' +
+      '</div>' +
+      '<div class="cp-seg cp-mode-tabs" role="radiogroup" aria-label="颜色表达模式">' +
+        '<label class="cp-seg-opt"><input type="radio" name="cp-mode" value="hex">HEX</label>' +
+        '<label class="cp-seg-opt"><input type="radio" name="cp-mode" value="rgb">RGB</label>' +
+        '<label class="cp-seg-opt"><input type="radio" name="cp-mode" value="hsl">HSL</label>' +
+      '</div>' +
+      '<div class="cp-inputs"></div>';
+    document.body.appendChild(popup);
+
+    state.popup = popup;
+    state.svCanvas = popup.querySelector('.cp-sv-canvas');
+    state.svCanvas.width = SV_W; state.svCanvas.height = SV_H;
+    state.svCtx = state.svCanvas.getContext('2d');
+    state.svCursor = popup.querySelector('.cp-sv-cursor');
+    state.hueCanvas = popup.querySelector('.cp-hue-canvas');
+    state.hueCanvas.width = HUE_W; state.hueCanvas.height = HUE_H;
+    state.hueCtx = state.hueCanvas.getContext('2d');
+    state.hueCursor = popup.querySelector('.cp-hue-cursor');
+    state.swatchPreview = popup.querySelector('.cp-swatch-preview');
+    state.modeTabs = popup.querySelector('.cp-mode-tabs');
+    state.inputsWrap = popup.querySelector('.cp-inputs');
+    state.eyedropperBtn = popup.querySelector('.cp-eyedropper');
+
+    // 弹层内部的点击不冒泡到 document，避免被外部点击处理器当成"点到外面"而关闭
+    popup.addEventListener('mousedown', (e) => {
+      if (e.target === state.svCanvas || e.target === state.hueCanvas) return;
+      // 输入框照常获得焦点，只拦冒泡
+      e.stopPropagation();
+    });
+
+    // 饱和度/明度面板拖拽
+    const onSvPointer = (clientX, clientY) => {
+      const rect = state.svCanvas.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
+      const s = rect.width > 0 ? x / rect.width : 0;
+      const v = rect.height > 0 ? 1 - y / rect.height : 1;
+      syncFromHsv({ h: state.currentHsv.h, s, v });
+    };
+    state.svCanvas.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      state.dragging = 'sv';
+      onSvPointer(e.clientX, e.clientY);
+    });
+
+    // 色相条拖拽
+    const onHuePointer = (clientX) => {
+      const rect = state.hueCanvas.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+      const h = rect.width > 0 ? (x / rect.width) * 360 : 0;
+      const clampedH = h >= 360 ? 359.999 : h;
+      syncFromHsv({ h: clampedH, s: state.currentHsv.s, v: state.currentHsv.v });
+    };
+    state.hueCanvas.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      state.dragging = 'hue';
+      onHuePointer(e.clientX);
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (state.dragging === 'sv') onSvPointer(e.clientX, e.clientY);
+      else if (state.dragging === 'hue') onHuePointer(e.clientX);
+    });
+    document.addEventListener('mouseup', () => { state.dragging = null; });
+
+    // 模式分段切换
+    state.modeTabs.addEventListener('change', (e) => {
+      const r = e.target;
+      if (r && r.name === 'cp-mode') setPickerMode(r.value);
+    });
+
+    // 吸管（仅 Chromium 系支持 EyeDropper API，不支持时整颗按钮隐藏）
+    if ('EyeDropper' in window) {
+      state.eyedropperBtn.style.display = '';
+      state.eyedropperBtn.addEventListener('click', async () => {
+        try {
+          const result = await new window.EyeDropper().open();
+          const rgb = parseHex(result.sRGBHex);
+          syncFromRgb(rgb);
+        } catch (_) { /* 用户取消或错误：安静返回 */ }
+      });
+    } else {
+      state.eyedropperBtn.style.display = 'none';
+    }
+
+    // 点击弹层外部或按 ESC 关闭
+    document.addEventListener('mousedown', (e) => {
+      if (!state.open) return;
+      if (state.popup.contains(e.target)) return;
+      if (e.target.closest && e.target.closest('.cp-swatch')) return;
+      closePicker(true);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (state.open && e.key === 'Escape') { e.preventDefault(); closePicker(true); }
+    });
+    window.addEventListener('resize', () => { if (state.open) positionPopup(); });
+    window.addEventListener('scroll', () => { if (state.open) positionPopup(); }, true);
+  }
+
+  function ensurePopup(){ if (!state.popup) buildPopup(); }
+
+  function drawSvPanel(){
+    const ctx = state.svCtx;
+    const pure = hsvToRgb(state.currentHsv.h, 1, 1);
+    ctx.fillStyle = 'rgb(' + pure.r + ',' + pure.g + ',' + pure.b + ')';
+    ctx.fillRect(0, 0, SV_W, SV_H);
+    const gradS = ctx.createLinearGradient(0, 0, SV_W, 0);
+    gradS.addColorStop(0, 'rgba(255,255,255,1)');
+    gradS.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gradS;
+    ctx.fillRect(0, 0, SV_W, SV_H);
+    const gradV = ctx.createLinearGradient(0, 0, 0, SV_H);
+    gradV.addColorStop(0, 'rgba(0,0,0,0)');
+    gradV.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = gradV;
+    ctx.fillRect(0, 0, SV_W, SV_H);
+  }
+
+  function drawHueBar(){
+    const ctx = state.hueCtx;
+    const grad = ctx.createLinearGradient(0, 0, HUE_W, 0);
+    grad.addColorStop(0, 'rgb(255,0,0)');
+    grad.addColorStop(1/6, 'rgb(255,255,0)');
+    grad.addColorStop(2/6, 'rgb(0,255,0)');
+    grad.addColorStop(3/6, 'rgb(0,255,255)');
+    grad.addColorStop(4/6, 'rgb(0,0,255)');
+    grad.addColorStop(5/6, 'rgb(255,0,255)');
+    grad.addColorStop(1, 'rgb(255,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, HUE_W, HUE_H);
+  }
+
+  function updateCursors(){
+    const svRect = state.svCanvas.getBoundingClientRect();
+    const hueRect = state.hueCanvas.getBoundingClientRect();
+    const svW = svRect.width || SV_W;
+    const svH = svRect.height || SV_H;
+    const hueW = hueRect.width || HUE_W;
+    state.svCursor.style.left = (state.currentHsv.s * svW) + 'px';
+    state.svCursor.style.top = ((1 - state.currentHsv.v) * svH) + 'px';
+    state.hueCursor.style.left = ((state.currentHsv.h / 360) * hueW) + 'px';
+  }
+
+  function updateSwatchPreview(){
+    const hex = formatHex(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+    state.swatchPreview.style.background = hex;
+  }
+
+  function renderMode(){
+    state.modeTabs.querySelectorAll('.cp-seg-opt').forEach(opt => {
+      const radio = opt.querySelector('input[type=radio]');
+      if (radio.value === state.mode) { opt.classList.add('on'); radio.checked = true; }
+      else { opt.classList.remove('on'); radio.checked = false; }
+    });
+    const wrap = state.inputsWrap;
+    wrap.innerHTML = '';
+    if (state.mode === 'hex') {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.maxLength = 7;
+      inp.className = 'cp-hex-input';
+      inp.setAttribute('aria-label', 'HEX 颜色值');
+      inp.value = formatHex(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+      inp.addEventListener('input', () => {
+        let v = inp.value.trim();
+        if (v && v[0] !== '#') v = '#' + v;
+        try {
+          const rgb = parseHex(v);
+          inp.classList.remove('cp-invalid');
+          syncFromRgb(rgb, { skipInputs: true });
+        } catch (_) {
+          inp.classList.add('cp-invalid');
+        }
+      });
+      inp.addEventListener('blur', () => {
+        inp.value = formatHex(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+        inp.classList.remove('cp-invalid');
+      });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+      wrap.appendChild(inp);
+    } else if (state.mode === 'rgb') {
+      ['R','G','B'].forEach((label, i) => {
+        const key = ['r','g','b'][i];
+        const g = document.createElement('div');
+        g.className = 'cp-input-group';
+        const lab = document.createElement('label');
+        lab.textContent = label;
+        const inp = document.createElement('input');
+        inp.type = 'number';
+        inp.min = '0'; inp.max = '255'; inp.step = '1';
+        inp.setAttribute('aria-label', label + ' 分量');
+        inp.value = state.currentRgb[key];
+        inp.dataset.channel = key;
+        inp.addEventListener('input', () => {
+          let n = parseFloat(inp.value);
+          if (!Number.isFinite(n)) return;
+          n = Math.max(0, Math.min(255, Math.round(n)));
+          const rgb = { r: state.currentRgb.r, g: state.currentRgb.g, b: state.currentRgb.b };
+          rgb[key] = n;
+          syncFromRgb(rgb, { skipInputs: true });
+        });
+        g.appendChild(lab); g.appendChild(inp); wrap.appendChild(g);
+      });
+    } else {
+      const hsl0 = rgbToHsl(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+      ['H','S','L'].forEach((label, i) => {
+        const key = ['h','s','l'][i];
+        const g = document.createElement('div');
+        g.className = 'cp-input-group';
+        const lab = document.createElement('label');
+        lab.textContent = label;
+        const inp = document.createElement('input');
+        inp.type = 'number'; inp.step = '1';
+        if (key === 'h') { inp.min = '0'; inp.max = '359'; }
+        else { inp.min = '0'; inp.max = '100'; }
+        inp.setAttribute('aria-label', label + ' 分量');
+        inp.value = hsl0[key];
+        inp.dataset.channel = key;
+        inp.addEventListener('input', () => {
+          let n = parseFloat(inp.value);
+          if (!Number.isFinite(n)) return;
+          const cur = rgbToHsl(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+          cur[key] = n;
+          const rgb = hslToRgb(cur.h, cur.s, cur.l);
+          if (key === 'h') state.currentHsv.h = ((n % 360) + 360) % 360;
+          syncFromRgb(rgb, { skipInputs: true });
+        });
+        g.appendChild(lab); g.appendChild(inp); wrap.appendChild(g);
+      });
+    }
+  }
+
+  function updateInputs(){
+    const wrap = state.inputsWrap;
+    if (state.mode === 'hex') {
+      const inp = wrap.querySelector('input');
+      if (inp && document.activeElement !== inp) {
+        inp.value = formatHex(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+        inp.classList.remove('cp-invalid');
+      }
+    } else if (state.mode === 'rgb') {
+      wrap.querySelectorAll('input').forEach(inp => {
+        if (document.activeElement === inp) return;
+        inp.value = state.currentRgb[inp.dataset.channel];
+      });
+    } else {
+      const hsl = rgbToHsl(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+      wrap.querySelectorAll('input').forEach(inp => {
+        if (document.activeElement === inp) return;
+        inp.value = hsl[inp.dataset.channel];
+      });
+    }
+  }
+
+  function applyState(opts){
+    const skipInputs = opts && opts.skipInputs;
+    drawSvPanel();
+    updateCursors();
+    updateSwatchPreview();
+    if (!skipInputs) updateInputs();
+    const hex = formatHex(state.currentRgb.r, state.currentRgb.g, state.currentRgb.b);
+    if (state.swatch) state.swatch.style.background = hex;
+    if (state.targetInput) {
+      state.targetInput.value = hex;
+      state.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  function syncFromRgb(rgb, opts){
+    const r = Math.max(0, Math.min(255, Math.round(rgb.r)));
+    const g = Math.max(0, Math.min(255, Math.round(rgb.g)));
+    const b = Math.max(0, Math.min(255, Math.round(rgb.b)));
+    state.currentRgb = { r, g, b };
+    const hsv = rgbToHsv(r, g, b);
+    if (hsv.s > 0) state.currentHsv.h = hsv.h;
+    state.currentHsv.s = hsv.s;
+    state.currentHsv.v = hsv.v;
+    applyState(opts);
+  }
+
+  function syncFromHsv(hsv, opts){
+    const h = ((hsv.h % 360) + 360) % 360;
+    const s = Math.max(0, Math.min(1, hsv.s));
+    const v = Math.max(0, Math.min(1, hsv.v));
+    state.currentHsv = { h, s, v };
+    state.currentRgb = hsvToRgb(h, s, v);
+    applyState(opts);
+  }
+
+  function setPickerMode(mode){
+    if (mode !== 'hex' && mode !== 'rgb' && mode !== 'hsl') return;
+    state.mode = mode;
+    try { localStorage.setItem('colorPickerMode', mode); } catch (_) {}
+    renderMode();
+  }
+
+  function positionPopup(){
+    const popup = state.popup;
+    const swatch = state.swatch;
+    if (!swatch) return;
+    const rect = swatch.getBoundingClientRect();
+    popup.style.left = '0px'; popup.style.top = '0px';
+    const popW = popup.offsetWidth;
+    const popH = popup.offsetHeight;
+    const gap = 6;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = rect.left + window.scrollX;
+    let top = rect.bottom + window.scrollY + gap;
+    if (left - window.scrollX + popW > vw - 8) {
+      left = rect.right + window.scrollX - popW;
+    }
+    if (left - window.scrollX < 8) left = window.scrollX + 8;
+    if (top - window.scrollY + popH > vh - 8) {
+      const above = rect.top + window.scrollY - popH - gap;
+      if (above - window.scrollY > 8) top = above;
+    }
+    popup.style.left = left + 'px';
+    popup.style.top = top + 'px';
+  }
+
+  function openPicker(targetInput, swatch){
+    ensurePopup();
+    state.targetInput = targetInput;
+    state.swatch = swatch;
+    state.open = true;
+    state.mode = readSavedMode();
+    let rgb;
+    try { rgb = parseHex(targetInput.value); } catch (_) { rgb = { r: 0, g: 0, b: 0 }; }
+    state.currentRgb = { r: rgb.r, g: rgb.g, b: rgb.b };
+    const hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
+    state.currentHsv = { h: hsv.h, s: hsv.s, v: hsv.v };
+    state.popup.hidden = false;
+    renderMode();
+    drawHueBar();
+    drawSvPanel();
+    positionPopup();
+    updateCursors();
+    updateSwatchPreview();
+  }
+
+  function closePicker(commit){
+    if (!state.open) return;
+    const doCommit = commit !== false;
+    state.popup.hidden = true;
+    state.open = false;
+    const t = state.targetInput;
+    state.targetInput = null;
+    state.swatch = null;
+    state.dragging = null;
+    if (doCommit && t) {
+      t.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  function initColorPickers(){
+    document.querySelectorAll('input[type=color]').forEach(input => {
+      if (input.dataset.cpWired === '1') return;
+      const id = input.id;
+      input.dataset.cpWired = '1';
+      input.classList.add('native-color-hidden');
+      const swatch = document.createElement('button');
+      swatch.type = 'button';
+      swatch.className = 'cp-swatch';
+      swatch.dataset.cpTarget = id;
+      swatch.style.background = input.value;
+      const aria = input.getAttribute('aria-label');
+      swatch.setAttribute('aria-label', (aria || id) + ' 选色');
+      // 轨迹颜色行里它挨着预设色块，title 说清它是「点开挑任意颜色」而不是第 8 个预设
+      swatch.title = '挑任意颜色';
+      swatch.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (state.open && state.targetInput === input) { closePicker(true); return; }
+        if (state.open) closePicker(true);
+        openPicker(input, swatch);
+      });
+      input.parentNode.insertBefore(swatch, input);
+      // 页面其它代码（如点预设色板）直接改 input.value 时，同步色块按钮的底色
+      input.addEventListener('input', () => { swatch.style.background = input.value; });
+    });
+  }
+
+  initColorPickers();
+  window.__cpInit = initColorPickers;
+  window.__cpOpen = openPicker;
+  window.__cpClose = closePicker;
+  window.__cpSetMode = setPickerMode;
+})();
 </script>
 </body>
 </html>
