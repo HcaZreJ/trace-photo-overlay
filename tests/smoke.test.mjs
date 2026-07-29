@@ -49,7 +49,71 @@ const DRIVER = `
       if (/\\d/.test(txt('trackPts') || '')) break;
     }
 
+    // 批量上传 9 张图，走 handleFile → images → renderGrid → updatePreview → drawCell 整条链路
+    out.stage = 'feed-photos';
+    const makeJpeg = (fill, size) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = size;
+      const x = c.getContext('2d');
+      x.fillStyle = fill; x.fillRect(0, 0, size, size);
+      x.fillStyle = '#000'; x.fillRect(size / 4, size / 4, size / 2, size / 2);
+      return new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+    };
+    const fills = ['#f00', '#0f0', '#00f', '#ff0', '#0ff', '#f0f', '#888', '#fff', '#333'];
+    const blobs = [];
+    for (let i = 0; i < fills.length; i++) blobs.push(await makeJpeg(fills[i], 200));
+    const pdt = new DataTransfer();
+    for (let i = 0; i < blobs.length; i++) {
+      pdt.items.add(new File([blobs[i]], 'p' + (i + 1) + '.jpg', { type: 'image/jpeg' }));
+    }
+    const batch = document.getElementById('batchInput');
+    if (!batch) throw new Error('页面上找不到 #batchInput');
+    batch.files = pdt.files;
+    batch.dispatchEvent(new Event('change', { bubbles: true }));
+
+    out.stage = 'await-photos';
+    for (let i = 0; i < 400; i++) {
+      await new Promise(r => setTimeout(r, 25));
+      if (document.querySelectorAll('.cell.filled').length === 9) break;
+    }
+
+    // 改轨迹颜色，确认渲染层拿到的是新颜色。用 #trackThumb 验：它只画轨迹线，不含照片，
+    // 所以某个颜色的像素只可能来自轨迹本身。取紫色 #7f00ff——测试图里没有这个色。
+    out.stage = 'change-color';
+    const countPurple = cv => {
+      if (!cv || !cv.getContext) return -1;
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] > 40 && d[i + 2] > 150 && d[i + 1] < 90 && d[i] > 60 && d[i] < 200) n++;
+      }
+      return n;
+    };
+    out.thumbPurpleBefore = countPurple(document.getElementById('trackThumb'));
+    const tc = document.getElementById('trackColor');
+    if (!tc) throw new Error('页面上找不到 #trackColor');
+    tc.value = '#7f00ff';
+    tc.dispatchEvent(new Event('input', { bubbles: true }));
+    for (let i = 0; i < 200; i++) {
+      await new Promise(r => setTimeout(r, 25));
+      if (countPurple(document.getElementById('trackThumb')) > 0) break;
+    }
+    out.thumbPurpleAfter = countPurple(document.getElementById('trackThumb'));
+
     out.stage = 'read-back';
+    out.filledCells = document.querySelectorAll('.cell.filled').length;
+    out.previewCanvases = document.querySelectorAll('#previewGrid canvas').length;
+    out.downloadDisabled = document.getElementById('downloadBtn').disabled;
+    out.downloadPrimary = document.getElementById('downloadBtn').classList.contains('primary');
+    // 预览格里真的画上了照片与叠层，而不只是空 canvas
+    const pc = document.querySelector('#previewGrid canvas');
+    if (pc) {
+      const pd = pc.getContext('2d').getImageData(0, 0, pc.width, pc.height).data;
+      let painted = 0;
+      for (let i = 3; i < pd.length; i += 4) if (pd[i] > 0) painted++;
+      out.previewPaintedPixels = painted;
+      out.previewSize = pc.width + 'x' + pc.height;
+    }
     out.trackPts = txt('trackPts');
     out.fileCount = txt('trackFileCount');
     out.trackError = txt('trackError');
@@ -78,7 +142,7 @@ const DRIVER = `
 let r = null;
 before(async () => {
   if (!CHROME) return;
-  r = await renderWithProbe({ probe: DRIVER, resultId: '__smoke' });
+  r = await renderWithProbe({ probe: DRIVER, resultId: '__smoke', budget: 25000 });
 });
 
 test('smoke_页面加载与整条导入链路没有抛错', { skip: !CHROME && '本机找不到 Chrome' }, () => {
@@ -125,5 +189,32 @@ test('smoke_轨迹缩略图画上了真实像素', { skip: !CHROME && '本机找
   assert.ok(
     r.thumbPaintedPixels > 100,
     `缩略图应画上像素，实际不透明像素 ${r.thumbPaintedPixels} 个（尺寸 ${r.thumbSize}）`,
+  );
+});
+
+test('smoke_批量上传 9 张后九宫格填满且预览重建', { skip: !CHROME && '本机找不到 Chrome' }, () => {
+  assert.equal(r.filledCells, 9, `九宫格应有 9 格填充，实际 ${r.filledCells}`);
+  assert.equal(r.previewCanvases, 9, `预览应重建 9 个 canvas，实际 ${r.previewCanvases}`);
+});
+
+test('smoke_满 9 格后导出按钮启用并转为主动作样式', { skip: !CHROME && '本机找不到 Chrome' }, () => {
+  assert.equal(r.downloadDisabled, false, '满 9 格后下载按钮应启用');
+  // 绿色实心按钮的出现本身编码「可以导出了」，见 PATTERNS.md 颜色单义
+  assert.equal(r.downloadPrimary, true, '满 9 格后下载按钮应挂上 .primary');
+});
+
+test('smoke_预览格画上了照片与轨迹叠层', { skip: !CHROME && '本机找不到 Chrome' }, () => {
+  assert.ok(r.previewSize, '预览格里找不到 canvas');
+  assert.ok(
+    r.previewPaintedPixels > 1000,
+    `预览格应画上照片，实际不透明像素 ${r.previewPaintedPixels} 个（尺寸 ${r.previewSize}）`,
+  );
+});
+
+test('smoke_改轨迹颜色后渲染层用的是新颜色', { skip: !CHROME && '本机找不到 Chrome' }, () => {
+  assert.equal(r.thumbPurpleBefore, 0, `改色前缩略图不该有紫色像素，实际 ${r.thumbPurpleBefore}`);
+  assert.ok(
+    r.thumbPurpleAfter > 20,
+    `改成 #7f00ff 后缩略图应出现紫色轨迹线，实际紫色像素 ${r.thumbPurpleAfter} 个`,
   );
 });
