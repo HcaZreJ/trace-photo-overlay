@@ -9,74 +9,7 @@
 // ES module 的 import 也拿得到正确的 Content-Type。
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { execFile } from 'node:child_process';
-import { createServer } from 'node:http';
-import { promisify } from 'node:util';
-import { join, dirname, extname, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const execFileAsync = promisify(execFile);
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const INDEX = join(ROOT, 'index.html');
-
-/* 浏览器按 Content-Type 决定要不要执行 module：.mjs 必须是 text/javascript。 */
-const MIME = {
-  '.mjs': 'text/javascript',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.woff2': 'font/woff2',
-  '.html': 'text/html',
-};
-
-/* 只服务仓库根目录的静态服务器，端口交给系统分配。 */
-function startServer() {
-  return new Promise((resolve, reject) => {
-    const server = createServer((req, res) => {
-      let pathname;
-      try {
-        pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
-      } catch {
-        res.writeHead(400).end();
-        return;
-      }
-      const target = join(ROOT, pathname);
-      if (target !== ROOT && !target.startsWith(ROOT + sep)) {
-        res.writeHead(403).end();
-        return;
-      }
-      let body;
-      try {
-        body = readFileSync(target);
-      } catch {
-        res.writeHead(404).end();
-        return;
-      }
-      const type = MIME[extname(target).toLowerCase()];
-      res.writeHead(200, type ? { 'Content-Type': type } : {});
-      res.end(body);
-    });
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
-}
-
-function stopServer(server) {
-  return new Promise(resolve => {
-    server.closeAllConnections?.();
-    server.close(() => resolve());
-  });
-}
-
-const CHROME_CANDIDATES = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-];
-const CHROME = CHROME_CANDIDATES.find(p => existsSync(p));
+import { CHROME, renderWithProbe } from './helpers/browser.mjs';
 
 /* 声明为单行的容器。这些选择器的子元素必须全部落在同一条视觉行上；
    落到第二行 = 发生了宽度溢出换行 = 布局回归。
@@ -166,32 +99,13 @@ const PROBE = `
 </script>
 `;
 
-async function measure(width) {
-  const html = readFileSync(INDEX, 'utf8').replace(
-    '</body>',
-    PROBE.replace('__SINGLE_ROW__', JSON.stringify(SINGLE_ROW)) + '</body>',
-  );
-  const probeName = `__layout-probe-${width}-${process.pid}.html`;
-  const probeFile = join(ROOT, probeName);
-  writeFileSync(probeFile, html);
-  let server;
-  try {
-    server = await startServer();
-    const { port } = server.address();
-    const { stdout: dom } = await execFileAsync(CHROME, [
-      '--headless', '--disable-gpu', '--no-sandbox', '--hide-scrollbars',
-      `--window-size=${width},3200`, '--virtual-time-budget=4000',
-      '--dump-dom', `http://127.0.0.1:${port}/${probeName}`,
-    ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    const m = dom.match(/<pre id="__geom">([\s\S]*?)<\/pre>/);
-    assert.ok(m, '几何探针没有产出结果，检查 Chrome 是否正常渲染了 index.html');
-    return JSON.parse(m[1]
-      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-      .replace(/&amp;/g, '&'));
-  } finally {
-    if (server) await stopServer(server);
-    rmSync(probeFile, { force: true });
-  }
+function measure(width) {
+  return renderWithProbe({
+    probe: PROBE.replace('__SINGLE_ROW__', JSON.stringify(SINGLE_ROW)),
+    resultId: '__geom',
+    viewport: `${width},3200`,
+    budget: 4000,
+  });
 }
 
 const shots = {};
