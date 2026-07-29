@@ -1,0 +1,55 @@
+/* 卡内辅注与错误行 */
+.grid-note{font-size:var(--fs-note);color:var(--dim);margin-top:8px;line-height:1.6}
+/* 错误行里嵌用户的文件名，一长串无空格字符要能在卡内折行 */
+.err-row{display:none;font-size:var(--fs-body);color:var(--danger);margin-top:10px;line-height:1.6;overflow-wrap:anywhere}
+.err-row.show{display:block}
+
+/* 数值输入框（配合 slider 增量精调） */
+.val{width:60px;flex:none;text-align:right;background:rgba(255,255,255,.05);border:1px solid var(--border);
+  color:var(--text);padding:6px 8px;border-radius:8px;font-size:var(--fs-body);font-variant-numeric:tabular-nums;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.val::-webkit-inner-spin-button{opacity:.6}
+
+/* 拖拽/上传区 */
+.dropzone{border:1.5px dashed var(--border);border-radius:14px;padding:26px 18px;text-align:center;
+  cursor:pointer;transition:.18s;color:var(--sub)}
+.dropzone:hover,.dropzone.over{border-color:var(--accent);background:rgba(74,222,128,.06);color:var(--text)}
+.dropzone .big{font-size:var(--fs-body);font-weight:600;color:var(--text)}
+.dropzone .small{font-size:var(--fs-note);color:var(--muted);margin-top:5px}
+
+/* 轨迹区 —— 缩略图与统计竖排是声明，不是宽度不够 wrap 出来的副产品 */
+.track-body{display:none;flex-direction:column;align-items:stretch;gap:var(--sp-field)}
+.track-body.show{display:flex}
+#trackThumb{width:160px;height:160px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid var(--border);flex:none}
+.track-meta{display:flex;flex-direction:column;gap:var(--sp-field);min-width:0}
+.track-meta .fmt{font-size:var(--fs-note);color:var(--sub)}
+.track-meta .fmt b{color:var(--fg)}
+
+/* 控件行三列栅格：标签 | 主控件（弹性）| 读数（固定宽）。
+   同一模板让三行的 label 左边界、主控件左右边界、读数右边界各自对齐成一列——
+   「同级同装」由列定义强制。列 2 是 1fr 永远吸收剩余宽度，宽度溢出换行在结构上不可能发生。 */
+.field-row{display:grid;grid-template-columns:var(--label-w) 1fr auto;align-items:center;
+  column-gap:var(--sp-inline);font-size:var(--fs-body);color:var(--sub)}
+/* 不属于任何并列组的独立行，标签列按自身文字宽度收放 */
+.field-row.wide-label{grid-template-columns:auto 1fr auto}
+/* 两个子组并排：位置|对齐 联动，文字色|描边色 同类。
+   列间距用组间距而非行内间距——两列是两个子组，不是同一行内的相邻控件。 */
+.duo{display:grid;grid-template-columns:1fr 1fr;column-gap:var(--sp-group);align-items:center}
+/* 标签列宽与 .field-row 取同一个值，两种行的控件左边界才对齐成一条线 */
+.duo > *{display:grid;grid-template-columns:var(--label-w) 1fr;align-items:center;column-gap:var(--sp-inline);min-width:0}
+.duo .sl{color:var(--sub);font-size:var(--fs-body)}
+input[type=range]{width:100%;min-width:0;accent-color:var(--accent)}
+input[type=color]{width:38px;height:30px;border:1px solid var(--border);border-radius:8px;background:none;cursor:pointer;padding:2px;flex:none}
+/* 颜色控件：28px 色块按钮打开取色器，右侧只读灰字显示当前值。
+   HEX 的唯一输入入口在取色器弹层内。 */
+.color-ctl{position:relative;display:flex;align-items:center;gap:var(--sp-label);min-width:0}
+/* 轨迹颜色行里，取色器按钮紧挨着 7 个预设色块，两者都是小色块容易混成一排。
+   拉开到组间距（8+16=24px，是色块间距 6px 的 4 倍），让「预设」与「当前颜色」读成两组。 */
+.field-row > .color-ctl{margin-left:16px}
+.color-hex{font-size:var(--fs-note);color:var(--dim);letter-spacing:.04em;font-variant-numeric:tabular-nums;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+/* 色板：7 格弹性，随列宽伸缩，永不挤压变形 */
+.swatches{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;min-width:0}
+.swatch{aspect-ratio:1;border-radius:6px;cursor:pointer;border:2px solid transparent}
+.swatch.on{border-color:#fff}
+

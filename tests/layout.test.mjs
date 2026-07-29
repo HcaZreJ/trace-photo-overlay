@@ -4,16 +4,70 @@
 // 这一份是唯一能守住「换行由 CSS 声明承载、不由剩余宽度决定」的验收工具。
 //
 // 找不到 Chrome 时整组跳过——仓库没有 CI，测试只在本地跑。
+//
+// 探针页写在仓库根目录并经本地静态服务器交给 Chrome：相对路径的外链资源解析得到，
+// ES module 的 import 也拿得到正确的 Content-Type。
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+import { join, dirname, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const execFileAsync = promisify(execFile);
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const INDEX = join(ROOT, 'index.html');
+
+/* 浏览器按 Content-Type 决定要不要执行 module：.mjs 必须是 text/javascript。 */
+const MIME = {
+  '.mjs': 'text/javascript',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.html': 'text/html',
+};
+
+/* 只服务仓库根目录的静态服务器，端口交给系统分配。 */
+function startServer() {
+  return new Promise((resolve, reject) => {
+    const server = createServer((req, res) => {
+      let pathname;
+      try {
+        pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      const target = join(ROOT, pathname);
+      if (target !== ROOT && !target.startsWith(ROOT + sep)) {
+        res.writeHead(403).end();
+        return;
+      }
+      let body;
+      try {
+        body = readFileSync(target);
+      } catch {
+        res.writeHead(404).end();
+        return;
+      }
+      const type = MIME[extname(target).toLowerCase()];
+      res.writeHead(200, type ? { 'Content-Type': type } : {});
+      res.end(body);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+function stopServer(server) {
+  return new Promise(resolve => {
+    server.closeAllConnections?.();
+    server.close(() => resolve());
+  });
+}
 
 const CHROME_CANDIDATES = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -112,33 +166,38 @@ const PROBE = `
 </script>
 `;
 
-function measure(width) {
+async function measure(width) {
   const html = readFileSync(INDEX, 'utf8').replace(
     '</body>',
     PROBE.replace('__SINGLE_ROW__', JSON.stringify(SINGLE_ROW)) + '</body>',
   );
-  const tmp = join(tmpdir(), `tpo-layout-${width}-${process.pid}.html`);
-  writeFileSync(tmp, html);
+  const probeName = `__layout-probe-${width}-${process.pid}.html`;
+  const probeFile = join(ROOT, probeName);
+  writeFileSync(probeFile, html);
+  let server;
   try {
-    const dom = execFileSync(CHROME, [
+    server = await startServer();
+    const { port } = server.address();
+    const { stdout: dom } = await execFileAsync(CHROME, [
       '--headless', '--disable-gpu', '--no-sandbox', '--hide-scrollbars',
       `--window-size=${width},3200`, '--virtual-time-budget=4000',
-      '--dump-dom', 'file://' + tmp,
-    ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+      '--dump-dom', `http://127.0.0.1:${port}/${probeName}`,
+    ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     const m = dom.match(/<pre id="__geom">([\s\S]*?)<\/pre>/);
     assert.ok(m, '几何探针没有产出结果，检查 Chrome 是否正常渲染了 index.html');
     return JSON.parse(m[1]
       .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
       .replace(/&amp;/g, '&'));
   } finally {
-    rmSync(tmp, { force: true });
+    if (server) await stopServer(server);
+    rmSync(probeFile, { force: true });
   }
 }
 
 const shots = {};
-before(() => {
+before(async () => {
   if (!CHROME) return;
-  for (const w of [1440, 760]) shots[w] = measure(w);
+  for (const w of [1440, 760]) shots[w] = await measure(w);
 });
 
 for (const width of [1440, 760]) {

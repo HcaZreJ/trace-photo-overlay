@@ -1,0 +1,39 @@
+/* 自定义取色器 —— 原生 input[type=color] 隐藏后仅作状态载体，input 事件照常派发。
+   HEX/RGB/HSL 模式切换常显在弹层里，不藏进需要点开才看得到的下拉。 */
+.native-color-hidden{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.cp-swatch{display:block;width:28px;height:28px;flex-shrink:0;padding:0;border:1px solid var(--border);
+  border-radius:6px;cursor:pointer;background:#000;transition:.15s}
+.cp-swatch:hover{border-color:var(--dim)}
+.cp-popup{position:absolute;z-index:1000;width:260px;padding:12px;background:var(--panel);
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.6);user-select:none}
+.cp-popup[hidden]{display:none}
+.cp-sv{position:relative;width:100%;height:160px;border-radius:6px;overflow:hidden;cursor:crosshair;margin-bottom:10px}
+.cp-sv-canvas{display:block;width:100%;height:100%}
+.cp-sv-cursor{position:absolute;width:14px;height:14px;border:2px solid #fff;border-radius:50%;
+  box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none;transform:translate(-50%,-50%);top:0;left:0}
+.cp-hue{position:relative;width:100%;height:12px;border-radius:6px;overflow:hidden;cursor:pointer;margin-bottom:10px}
+.cp-hue-canvas{display:block;width:100%;height:100%}
+.cp-hue-cursor{position:absolute;top:-2px;bottom:-2px;width:4px;border:2px solid #fff;border-radius:3px;
+  box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none;transform:translateX(-50%);left:0}
+.cp-tools{display:flex;align-items:center;gap:var(--sp-inline);margin-bottom:10px}
+.cp-eyedropper{width:32px;height:32px;flex-shrink:0;border:1px solid var(--border);border-radius:6px;
+  background:rgba(255,255,255,.05);color:var(--text);cursor:pointer;display:grid;place-items:center;padding:0}
+.cp-eyedropper:hover{background:rgba(255,255,255,.1)}
+.cp-eyedropper svg{width:15px;height:15px}
+.cp-swatch-preview{flex:1;height:32px;border:1px solid var(--border);border-radius:6px;background:#000}
+/* 模式分段：选中态与页面其它「当前选中」同一样式（fg 反白），同一含义同一样式 */
+.cp-seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;margin-bottom:10px}
+.cp-seg-opt{position:relative;flex:1;display:flex;align-items:center;justify-content:center;padding:7px 0;
+  font-size:var(--fs-note);color:var(--dim);cursor:pointer;background:#0d0f0e;transition:.15s;letter-spacing:.04em}
+.cp-seg-opt:not(:last-child){border-right:1px solid var(--line)}
+.cp-seg-opt:hover{color:var(--fg)}
+.cp-seg-opt input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.cp-seg-opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
+.cp-inputs{display:flex;gap:6px}
+.cp-inputs .cp-input-group{flex:1;display:flex;flex-direction:column;gap:3px;align-items:center;min-width:0}
+.cp-inputs .cp-input-group label{font-size:var(--fs-note);color:var(--dim);letter-spacing:.05em}
+.cp-inputs input{width:100%;padding:6px;border:1px solid var(--border);border-radius:6px;
+  background:rgba(255,255,255,.05);color:var(--text);font-size:var(--fs-note);text-align:center;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.cp-inputs input.cp-hex-input{text-align:left;padding:6px 8px;font-size:var(--fs-body)}
+.cp-inputs input.cp-invalid{border-color:var(--danger)}
