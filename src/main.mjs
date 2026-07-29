@@ -17,38 +17,20 @@ import { ensureFontsReady } from "./render/text-card.mjs";
 import { drawCell, compositeHighRes, canvasToBytes } from "./render/composite.mjs";
 import { warmHeic } from "./photo/decode.mjs";
 import { loadImage, cachedLoadImage, handleFile, fillFrom } from "./photo/load.mjs";
-
-// ==================== 常量与状态 ====================
-const PREVIEW_SIZE = 300;
-const SWATCH_COLORS = ['#fb923c','#f87171','#4ade80','#38bdf8','#a78bfa','#fde047','#ffffff'];
-
-const images = new Array(9).fill(null);   // 每格的 dataURL（已缩放）
-let trackPoints = null;                   // [{lng,lat,ele?,time?}] 所有段合并后
-let trackFiles = [];                      // [{name,format,points}] 按顺序首尾拼接
-let overlayCells = new Array(9).fill(null); // 9 个轨迹叠层 canvas
-let cropMode = 'crop';                    // 'crop' | 'keep'
-let trackOpacity = 1;                     // 轨迹叠层透明度 0..1
-const METRICS=[
-  {key:'distance',label:'距离'},{key:'duration',label:'时长'},
-  {key:'speed',label:'均速'},{key:'pace',label:'配速'},{key:'elevation',label:'爬升'},
-];
-let textOverlay={ enabled:false, cell:0, title:'', date:'', textColor:'#ffffff', strokeColor:'#000000', opacity:1,
-  font:'Inter,"PingFang SC","Microsoft YaHei",sans-serif', align:'center', hpos:'left',
-  metrics:{ distance:{show:true,value:''}, duration:{show:true,value:''},
-            speed:{show:false,value:''}, pace:{show:false,value:''}, elevation:{show:true,value:''} } };
-const imageCache = new Map();
-
-const $ = id => document.getElementById(id);
+import { state, PREVIEW_SIZE, SWATCH_COLORS, METRICS } from "./ui/state.mjs";
+import { $, debounce, escHtml, bindDrop } from "./ui/dom.mjs";
+import { showBusy, hideBusy } from "./ui/busy.mjs";
+import { bindRangeNumber, bindColorDisplay, syncSwatch } from "./ui/controls.mjs";
 
 // ==================== 轨迹渲染的取值口 ====================
 // 渲染层从参数取颜色与线宽，这里是唯一从控件读它们的地方。
-function repaintOverlay(){ overlayCells = rebuildOverlay(trackPoints,$('trackColor').value,+$('trackWidth').value); }
-function repaintThumb(){ renderTrackThumb($('trackThumb'),trackPoints,$('trackColor').value,+$('trackWidth').value,trackOpacity); }
+function repaintOverlay(){ state.overlayCells = rebuildOverlay(state.trackPoints,$('trackColor').value,+$('trackWidth').value); }
+function repaintThumb(){ renderTrackThumb($('trackThumb'),state.trackPoints,$('trackColor').value,+$('trackWidth').value,state.trackOpacity); }
 
 // ==================== 照片入格的注入点 ====================
 // 照片层不碰界面 DOM：照片数组与三处界面反馈（提示、刷新、收尾）在这里注入。
 const photoHooks = {
-  images,
+  images: state.images,
   onProgress: text => showBusy(text,'photo'),
   onFilled: () => { renderGrid(); updatePreview(); },
   onSettled: () => hideBusy('photo'),
@@ -60,16 +42,16 @@ function renderGrid(){
   const grid=$('grid9'); grid.innerHTML='';
   for(let i=0;i<9;i++){
     const cell=document.createElement('div');
-    cell.className='cell'+(images[i]?' filled':'');
+    cell.className='cell'+(state.images[i]?' filled':'');
     cell.dataset.idx=i;
-    cell.draggable=!!images[i];
-    if(images[i]){
-      cell.innerHTML=`<span class="badge">${i+1}</span><button class="rm" title="移除">×</button><img src="${images[i]}" alt="">`;
-      cell.querySelector('.rm').addEventListener('click',e=>{ e.stopPropagation(); images[i]=null; renderGrid(); updatePreview(); });
+    cell.draggable=!!state.images[i];
+    if(state.images[i]){
+      cell.innerHTML=`<span class="badge">${i+1}</span><button class="rm" title="移除">×</button><img src="${state.images[i]}" alt="">`;
+      cell.querySelector('.rm').addEventListener('click',e=>{ e.stopPropagation(); state.images[i]=null; renderGrid(); updatePreview(); });
     }else{
       cell.innerHTML='<span class="plus">+</span>';
     }
-    cell.addEventListener('click',()=>{ if(!images[i]||!cell.querySelector('.rm:hover')) triggerSingle(i); });
+    cell.addEventListener('click',()=>{ if(!state.images[i]||!cell.querySelector('.rm:hover')) triggerSingle(i); });
     // 拖拽交换
     cell.addEventListener('dragstart',e=>{ dragSrc=i; cell.classList.add('dragging'); e.dataTransfer.effectAllowed='move'; });
     cell.addEventListener('dragend',()=>{ dragSrc=null; cell.classList.remove('dragging'); document.querySelectorAll('.cell').forEach(c=>c.classList.remove('drop-target')); });
@@ -77,7 +59,7 @@ function renderGrid(){
     cell.addEventListener('dragleave',()=>cell.classList.remove('drop-target'));
     cell.addEventListener('drop',e=>{
       e.preventDefault();
-      if(dragSrc!==null && dragSrc!==i){ const t=images[i]; images[i]=images[dragSrc]; images[dragSrc]=t; renderGrid(); updatePreview(); }
+      if(dragSrc!==null && dragSrc!==i){ const t=state.images[i]; state.images[i]=state.images[dragSrc]; state.images[dragSrc]=t; renderGrid(); updatePreview(); }
     });
     grid.appendChild(cell);
   }
@@ -94,12 +76,12 @@ function triggerSingle(idx){
 // 两颗清除按钮只在真的有东西可清时露出：常驻的「清空照片 / 清除轨迹」点下去没反应，会让人以为界面坏了。
 // 两颗同装同位，所以显示条件也同一套写法。
 function syncClearButtons(){
-  $('clearBtn').hidden = !images.some(v=>v);
-  $('trackClear').hidden = !trackFiles.length;
+  $('clearBtn').hidden = !state.images.some(v=>v);
+  $('trackClear').hidden = !state.trackFiles.length;
 }
 function updatePreview(){
-  const anyFilled=images.some(v=>v), allFilled=images.every(v=>v);
-  const filled=images.filter(v=>v).length;
+  const anyFilled=state.images.some(v=>v), allFilled=state.images.every(v=>v);
+  const filled=state.images.filter(v=>v).length;
   syncClearButtons();
   $('stageEmpty').style.display = anyFilled ? 'none' : 'grid';
   $('previewGrid').style.display = anyFilled ? 'grid' : 'none';
@@ -112,10 +94,10 @@ function updatePreview(){
   if(!anyFilled) return;
   const grid=$('previewGrid'); grid.innerHTML='';
   for(let i=0;i<9;i++){
-    if(images[i]){
+    if(state.images[i]){
       const c=document.createElement('canvas'); c.width=c.height=PREVIEW_SIZE; grid.appendChild(c);
       c.title='查看点开后的大图'; c.addEventListener('click',()=>openModal(i));
-      cachedLoadImage(images[i],imageCache).then(img=>ensureFontsReady().then(()=>drawCell(c.getContext('2d'),img,overlayCells[i],i,{trackOpacity,textOverlay,METRICS})));
+      cachedLoadImage(state.images[i],state.imageCache).then(img=>ensureFontsReady().then(()=>drawCell(c.getContext('2d'),img,state.overlayCells[i],i,{trackOpacity: state.trackOpacity,textOverlay: state.textOverlay,METRICS})));
     }else{
       const ph=document.createElement('div'); ph.className='ph'; ph.textContent='?'; grid.appendChild(ph);
     }
@@ -123,12 +105,12 @@ function updatePreview(){
 }
 // 点预览格 → 弹出该格「完整图」，还原朋友圈点进这张图看到的样子（复用导出的高清合成，保持/裁切两种比例都如实呈现）
 function openModal(idx){
-  if(!images[idx]) return;
+  if(!state.images[idx]) return;
   showBusy('正在生成大图…','export');
   compositeHighRes(idx,compositeState()).then(cv=>{
     const mc=$('modalCanvas'); mc.width=cv.width; mc.height=cv.height;
     mc.getContext('2d').drawImage(cv,0,0);
-    $('modalCap').textContent = cropMode==='keep'
+    $('modalCap').textContent = state.cropMode==='keep'
       ? '点开后看到的完整照片。导出的文件就是这个比例，没有裁切。'
       : '点开后和小图一样是正方形。导出的文件就是这个正方形。';
     $('modal').hidden=false;
@@ -138,13 +120,13 @@ function closeModal(){ $('modal').hidden=true; const mc=$('modalCanvas'); mc.wid
 
 // ==================== 导出 ====================
 // 合成层不持有应用状态：每次合成前把当前状态与图片加载器打包交给它。
-const compositeState = () => ({ images, overlayCells, cropMode, trackOpacity, textOverlay, METRICS, loadImage });
+const compositeState = () => ({ images: state.images, overlayCells: state.overlayCells, cropMode: state.cropMode, trackOpacity: state.trackOpacity, textOverlay: state.textOverlay, METRICS, loadImage });
 // 合成期间 openModal 也走 'export' 挂载点，它先结束时会把按钮外观恢复成可点，
 // 所以并发防护靠这个标志，而不是靠按钮的 disabled 外观 —— 否则会导出两份 ZIP。
 let exporting=false;
 async function doDownload(){
   if(exporting) return;
-  if(!images.every(v=>v)) return;
+  if(!state.images.every(v=>v)) return;
   exporting=true;
   showBusy('正在合成 9 张图片…','export');
   try{
@@ -162,29 +144,8 @@ async function doDownload(){
   }finally{ exporting=false; hideBusy('export'); }
 }
 
-// ==================== UI 辅助 ====================
-// busy 提示就近显示：where 取 'photo'（照片卡，默认）/ 'track'（轨迹卡）/ 'export'（导出按钮内）
-// 挂载点写成单一映射表，show/hide 都从表里取；表里没有的 where 直接不动 DOM，
-// 免得打错的挂载点名落到照片卡上留一个永远转不完的 spinner。
-const BUSY_MOUNTS={
-  photo:  {box:'busy',       text:'busyText'},
-  track:  {box:'busyTrack',  text:'busyTrackText'},
-  export: {box:'busyExport', text:'busyExportText', label:'downloadLabel'},
-};
-function showBusy(text, where='photo'){
-  const m=BUSY_MOUNTS[where]; if(!m) return;
-  $(m.text).textContent=text;
-  $(m.box).classList.add('show');
-  if(m.label) $(m.label).style.display='none';   // 按钮内只留 spinner + 提示语
-}
-function hideBusy(where='photo'){
-  const m=BUSY_MOUNTS[where]; if(!m) return;
-  $(m.box).classList.remove('show');
-  if(m.label) $(m.label).style.display='';
-}
-
 function fillMetricsFromTrack(pts){
-  const set=(k,v)=>{ textOverlay.metrics[k].value=v||''; const inp=document.querySelector(`.mv[data-k="${k}"]`); if(inp) inp.value=v||''; };
+  const set=(k,v)=>{ state.textOverlay.metrics[k].value=v||''; const inp=document.querySelector(`.mv[data-k="${k}"]`); if(inp) inp.value=v||''; };
   const km=trackDistanceKm(pts); set('distance', km>0?km.toFixed(2)+' 公里':'');
   set('duration', formatDuration(trackDurationSec(pts))||'');
   const v=avgSpeedKmh(pts); set('speed', v?v.toFixed(1)+' km/h':'');
@@ -207,7 +168,7 @@ async function loadTrackFiles(files){
       // 其余文件照常入列 —— 静默降级，不让一个坏文件把整批导入连带取消。
       let r=null;
       try{ r=await parseTrackFile(file); }catch(_){ r=null; }
-      if(r){ trackFiles.push({name:file.name,format:r.format,points:r.points}); added++; }
+      if(r){ state.trackFiles.push({name:file.name,format:r.format,points:r.points}); added++; }
       else failed.push(file.name);
     }
     if(failed.length){
@@ -219,19 +180,18 @@ async function loadTrackFiles(files){
   }finally{ hideBusy('track'); }
 }
 function recomputeTrack(){
-  trackPoints = trackFiles.length ? trackFiles.flatMap(f=>f.points) : null;
-  if(!trackPoints){ clearTrack(); return; }
-  $('trackFileCount').textContent=trackFiles.length;
-  $('trackPts').textContent=trackPoints.length;
+  state.trackPoints = state.trackFiles.length ? state.trackFiles.flatMap(f=>f.points) : null;
+  if(!state.trackPoints){ clearTrack(); return; }
+  $('trackFileCount').textContent=state.trackFiles.length;
+  $('trackPts').textContent=state.trackPoints.length;
   $('trackBody').classList.add('show');
   renderFileList();
-  fillMetricsFromTrack(trackPoints);
+  fillMetricsFromTrack(state.trackPoints);
   repaintOverlay(); repaintThumb(); updatePreview();
 }
-function escHtml(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function renderFileList(){
   const el=$('fileList'); el.innerHTML='';
-  trackFiles.forEach((f,i)=>{
+  state.trackFiles.forEach((f,i)=>{
     const row=document.createElement('div'); row.className='file-row';
     row.innerHTML=`<span class="seq">${i+1}</span><span class="fname">${escHtml(f.name)}</span>`+
       `<span class="fmeta">${f.format}·${f.points.length}</span>`+
@@ -242,26 +202,19 @@ function renderFileList(){
   });
 }
 function trackFileAction(act,i){
-  if(act==='del') trackFiles.splice(i,1);
-  else if(act==='up'&&i>0) [trackFiles[i-1],trackFiles[i]]=[trackFiles[i],trackFiles[i-1]];
-  else if(act==='down'&&i<trackFiles.length-1) [trackFiles[i+1],trackFiles[i]]=[trackFiles[i],trackFiles[i+1]];
+  if(act==='del') state.trackFiles.splice(i,1);
+  else if(act==='up'&&i>0) [state.trackFiles[i-1],state.trackFiles[i]]=[state.trackFiles[i],state.trackFiles[i-1]];
+  else if(act==='down'&&i<state.trackFiles.length-1) [state.trackFiles[i+1],state.trackFiles[i]]=[state.trackFiles[i],state.trackFiles[i+1]];
   recomputeTrack();
 }
 function clearTrack(){
-  trackFiles=[]; trackPoints=null; overlayCells=new Array(9).fill(null);
+  state.trackFiles=[]; state.trackPoints=null; state.overlayCells=new Array(9).fill(null);
   $('trackBody').classList.remove('show');
   clearTrackError();
   updatePreview();
 }
 
 // ==================== 事件绑定 ====================
-function bindDrop(el,accept,onFiles){
-  el.addEventListener('dragenter',e=>{e.preventDefault();el.classList.add('over');});
-  el.addEventListener('dragover',e=>{e.preventDefault();});
-  el.addEventListener('dragleave',e=>{e.preventDefault();el.classList.remove('over');});
-  el.addEventListener('drop',e=>{e.preventDefault();el.classList.remove('over');
-    const fs=Array.from(e.dataTransfer.files).filter(accept); if(fs.length) onFiles(fs);});
-}
 function init(){
   // 色板
   const sw=$('swatches');
@@ -279,16 +232,16 @@ function init(){
   bindDrop($('trackDrop'),f=>/\.(gpx|kml|geojson|json|tcx|xml|csv|txt|fit)$/i.test(f.name),fs=>loadTrackFiles(fs));
   $('fileList').addEventListener('click',e=>{ const b=e.target.closest('button[data-act]'); if(b) trackFileAction(b.dataset.act,+b.dataset.i); });
   bindColorDisplay('trackColor','trackColorHex',()=>{ syncSwatch(); repaintOverlay(); repaintThumb(); updatePreview(); });
-  bindColorDisplay('textColorPick','textColorHex',v=>{ textOverlay.textColor=v; updatePreview(); });
-  bindColorDisplay('strokeColorPick','strokeColorHex',v=>{ textOverlay.strokeColor=v; updatePreview(); });
+  bindColorDisplay('textColorPick','textColorHex',v=>{ state.textOverlay.textColor=v; updatePreview(); });
+  bindColorDisplay('strokeColorPick','strokeColorHex',v=>{ state.textOverlay.strokeColor=v; updatePreview(); });
   bindRangeNumber('trackWidth','trackWidthV',debounce(()=>{ repaintOverlay(); repaintThumb(); updatePreview(); },120));
-  bindRangeNumber('trackOpacity','trackOpacityV',()=>{ trackOpacity=+$('trackOpacity').value/100; repaintThumb(); updatePreview(); });
+  bindRangeNumber('trackOpacity','trackOpacityV',()=>{ state.trackOpacity=+$('trackOpacity').value/100; repaintThumb(); updatePreview(); });
   $('trackClear').addEventListener('click',clearTrack);
 
   // 照片
   $('batchBtn').addEventListener('click',()=>{ warmHeic(); $('batchInput').click(); });
   $('batchInput').addEventListener('change',e=>{ fillFrom(Array.from(e.target.files),null,photoHooks); e.target.value=''; });
-  $('clearBtn').addEventListener('click',()=>{ images.fill(null); imageCache.clear(); renderGrid(); updatePreview(); });
+  $('clearBtn').addEventListener('click',()=>{ state.images.fill(null); state.imageCache.clear(); renderGrid(); updatePreview(); });
   bindDrop($('grid9'),f=>f.type.startsWith('image/')||/\.(heic|heif|jpg|jpeg|png|webp)$/i.test(f.name),fs=>fillFrom(fs,null,photoHooks));
 
   // 裁切模式
@@ -301,18 +254,18 @@ function init(){
   const cp=$('cellPick');
   const syncCellPick=()=>{
     cp.querySelectorAll('button').forEach((b,i)=>{
-      const on=i===textOverlay.cell;
+      const on=i===state.textOverlay.cell;
       b.classList.toggle('on',on);
       // 选中态只有反白是视觉信号，读屏软件靠 aria-pressed 才能报出「第 N 格已选中」
       b.setAttribute('aria-pressed',on?'true':'false');
     });
-    cp.classList.toggle('off',!textOverlay.enabled);
+    cp.classList.toggle('off',!state.textOverlay.enabled);
   };
   for(let i=0;i<9;i++){
     const b=document.createElement('button');
     b.type='button'; b.textContent=i+1;
     b.setAttribute('aria-label',`第 ${i+1} 格`);
-    b.addEventListener('click',()=>{ textOverlay.cell=i; syncText(); });
+    b.addEventListener('click',()=>{ state.textOverlay.cell=i; syncText(); });
     cp.appendChild(b);
   }
   const mg=$('metricsGrid');
@@ -321,16 +274,16 @@ function init(){
     row.innerHTML=`<input type="checkbox" data-k="${m.key}"><span class="ml">${m.label}</span><input type="text" class="mv" data-k="${m.key}" placeholder="导入轨迹后自动填">`;
     mg.appendChild(row);
   });
-  mg.querySelectorAll('input[type=checkbox]').forEach(cb=>{ cb.checked=textOverlay.metrics[cb.dataset.k].show; });
+  mg.querySelectorAll('input[type=checkbox]').forEach(cb=>{ cb.checked=state.textOverlay.metrics[cb.dataset.k].show; });
   const syncText=()=>{
-    textOverlay.enabled=$('textEnable').checked;
-    textOverlay.title=$('textTitle').value;
-    textOverlay.date=$('textDate').value;
-    textOverlay.font=$('textFont').value; textOverlay.align=$('textAlign').value; textOverlay.hpos=$('textHpos').value;
-    textOverlay.opacity=+$('textOpacity').value/100;
-    mg.querySelectorAll('input[type=checkbox]').forEach(cb=>{ textOverlay.metrics[cb.dataset.k].show=cb.checked; });
-    mg.querySelectorAll('.mv').forEach(inp=>{ textOverlay.metrics[inp.dataset.k].value=inp.value; });
-    $('textFields').classList.toggle('show',textOverlay.enabled);
+    state.textOverlay.enabled=$('textEnable').checked;
+    state.textOverlay.title=$('textTitle').value;
+    state.textOverlay.date=$('textDate').value;
+    state.textOverlay.font=$('textFont').value; state.textOverlay.align=$('textAlign').value; state.textOverlay.hpos=$('textHpos').value;
+    state.textOverlay.opacity=+$('textOpacity').value/100;
+    mg.querySelectorAll('input[type=checkbox]').forEach(cb=>{ state.textOverlay.metrics[cb.dataset.k].show=cb.checked; });
+    mg.querySelectorAll('.mv').forEach(inp=>{ state.textOverlay.metrics[inp.dataset.k].value=inp.value; });
+    $('textFields').classList.toggle('show',state.textOverlay.enabled);
     syncCellPick();
     updatePreview();
   };
@@ -353,40 +306,20 @@ function init(){
   $('modalClose').addEventListener('click',closeModal);
   document.addEventListener('keydown',e=>{ if(e.key==='Escape' && !$('modal').hidden) closeModal(); });
 
-  $('textHpos').value=textOverlay.hpos; refreshAlignOptions(textOverlay.align);
+  $('textHpos').value=state.textOverlay.hpos; refreshAlignOptions(state.textOverlay.align);
   syncCellPick();
   ensureFontsReady();
   // setMode 里已经调了 updatePreview()，导出方式辅注、状态行、预览格在这一步一并初始化
-  renderGrid(); setMode(cropMode);
+  renderGrid(); setMode(state.cropMode);
 }
 function setMode(m){
-  cropMode=m;
+  state.cropMode=m;
   $('modeCrop').classList.toggle('on',m==='crop');
   $('modeKeep').classList.toggle('on',m==='keep');
   $('segNote').textContent = m==='keep'
     ? '照片不裁切，点开大图是完整照片；九宫格小图仍是正方形'
     : '每张照片居中裁成正方形，点开大图也是正方形';
   updatePreview();
-}
-function syncSwatch(){
-  const cur=$('trackColor').value.toLowerCase();
-  document.querySelectorAll('.swatch').forEach(s=>s.classList.toggle('on',s.dataset.col.toLowerCase()===cur));
-}
-function debounce(fn,d){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a),d); }; }
-// slider ↔ 数值框 双向联动：拖动或输入都同步另一侧，数值夹在 min/max 内，便于精确增量调整
-function bindRangeNumber(rangeId,numId,onChange){
-  const r=$(rangeId), n=$(numId);
-  const clamp=v=>Math.min(+r.max,Math.max(+r.min,v));
-  r.addEventListener('input',()=>{ n.value=r.value; onChange(+r.value); });
-  n.addEventListener('input',()=>{ const v=parseFloat(n.value); if(!isNaN(v)){ r.value=clamp(v); onChange(+r.value); } });
-  n.addEventListener('change',()=>{ let v=parseFloat(n.value); if(isNaN(v)) v=+r.value; v=clamp(v); n.value=v; r.value=v; onChange(+r.value); });
-}
-// 颜色状态 → 只读 hex 灰字。改色的唯一入口是取色器弹层，这里只负责显示当前值。
-function bindColorDisplay(pickId,hexId,apply){
-  const pick=$(pickId), out=$(hexId);
-  const show=()=>{ out.textContent=String(pick.value||'').toUpperCase(); };
-  pick.addEventListener('input',()=>{ show(); apply(pick.value); });
-  show();
 }
 
 init();

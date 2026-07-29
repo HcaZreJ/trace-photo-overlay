@@ -551,9 +551,12 @@ In Progress。分支 `worktree-split-index-html`。
 | T4 JS 迁出 + 删副本 | 完成 | `index.html` 1970 → 219 行；24 处副本定义删除；`main.mjs` 1474 → 1156 行 |
 | T5 core 层拆分 | 完成 | 五个模块，七个源码段切割后零差异，跨段调用为零 |
 | T6 parse 层拆分 | 完成 | 五个模块，`fit.mjs` 走 `git mv` 零增删 |
-| T7 render 层 | 进行中 | |
-| T8 photo 层 + Worker 外置 | 进行中 | |
-| T9 ui 层 + 取色器四拆 | 待开始 | |
+| T7 render 层 | 完成 | 四个模块共 157 行；`rebuildOverlay` / `renderTrackThumb` 改为收 color / width 参数，`main.mjs` 留 `repaintOverlay()` / `repaintThumb()` 两个取值口集中读 DOM；`src/render/` 零 DOM 引用 |
+| T8 photo 层 + Worker 外置 | 完成 | `decode` 105 · `load` 37 · `heic-worker.js` 22；Worker 由独立 classic script 同源创建，blob URL 那套删除；`heic2any` 移入 `vendor/`；`file://` 降级分支删除；界面调用改 `onProgress` / `onFilled` / `onSettled` 回调注入 |
+| T9a ui 基础层（state · dom · busy · controls） | 进行中 | |
+| T9b ui 面板层（photo-grid · preview · export-bar） | 待开始 | |
+| T9c ui 面板层（track-panel · text-panel） | 待开始 | |
+| T9d 取色器四拆 | 待开始 | |
 | T10 测试重组 | 待开始 | |
 | T11 文档更新 | 待开始 | |
 
@@ -570,6 +573,12 @@ In Progress。分支 `worktree-split-index-html`。
 - `wave1` 抓 `<style>` 块 → 改为从 `index.html` 的 `<link>` 列表推导并按序拼接，级联顺序天然一致，将来加新 CSS 文件自动覆盖。
 - `wave3` 切「最后一段有内容的 `<script>`」 → 改为递归扫 `src/` 下全部模块。
 - `wave2` 靠 `</style>` 定位 → 改为取 `<body>` 内容。另引入「`index.html` + `src/` 源码并集」供四条文案断言使用：指标行的 placeholder 由 JS 动态生成，文案搬进模块后正面断言查不到、负面断言（旧文案不应出现）会变成假阴性。
+
+### 两条执行期查明的环境限制
+
+**`--virtual-time-budget` 下测不了 Web Worker 的运行时行为。** 主线程 `setTimeout` 走虚拟时钟瞬间到期，Worker 在独立线程走真实时钟（`importScripts` 装 1.35 MB 的 heic2any 要几百毫秒），主线程虚拟时钟跑完就 dump，Worker 回复必然赶不上；`onmessage` 与 `onerror` 都不触发，还会把整个探针的 JSON 输出拖成 `Unexpected end of JSON input`。因此 HEIC Worker 改为验静态事实与资源可达性：按 worker 脚本自身基准解析库路径后 fetch 确认 200 与字节数（worker 内路径相对自身解析、主线程注入那条相对页面解析，两个基准不同且搞错不报错，只静默退化成「HEIC 转不了」），加上静态断言 worker 脚本无 `import`/`export`。真实 HEIC 解码留给浏览器手工过。
+
+**探针脚本必须写成 `<script type="module">`。** classic script 会先于 module 执行，那时 `main.mjs` 的事件监听还没绑上、取色器动态插入的元素还不存在 —— `layout.test.mjs` 的第 5 项断言就是这样先红的。
 
 ### 关联
 
