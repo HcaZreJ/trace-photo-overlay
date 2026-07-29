@@ -9,11 +9,13 @@ const HTML_FILE = new URL('../../index.html', import.meta.url);
 const RAW = fs.readFileSync(HTML_FILE, 'utf8');
 const HTML = htmlBlock(RAW);
 
-/* ---------- 取材：`</style>` 之后、剔除 <script> 与注释后的 HTML 块 ---------- */
+/* ---------- 取材：<body> 内容，剔除 <script> 与注释后的 HTML 块 ---------- */
 
 function htmlBlock(raw) {
-  const i = raw.indexOf('</style>');
-  let s = i >= 0 ? raw.slice(i + '</style>'.length) : raw;
+  const m = /<body[^>]*>([\s\S]*)<\/body>/i.exec(raw);
+  // 取材自检：扫不到 body 时立刻失败，避免退化成整个文档让元素层级判断错乱
+  if (!m) throw new Error('index.html 里没扫到 <body>…</body>，取材范围有误');
+  let s = m[1];
   s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
   s = s.replace(/<style[\s\S]*?<\/style>/gi, '');
   s = s.replace(/<!--[\s\S]*?-->/g, '');

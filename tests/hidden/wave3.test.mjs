@@ -4,10 +4,10 @@
 //   §3.5 导出条状态化、§3.6 加文字卡选格器、§3.8 反馈就近、§3.9 实现约定、第五节 Wave 3 清单，
 //   文案逐字取自第四节文案总表（§4.2 / §4.3 / §4.6 / §4.7）。
 //
-// 做法：读 index.html，切出最后一段有内容的 <script>…</script>（= 应用逻辑），
+// 做法：读 index.html，读 src/ 下全部模块源码（= 应用逻辑），
 // 对这段源码做静态断言。断言统一写成 assert.ok(cond, '规格说明')，失败时只输出规格说明。
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -16,13 +16,21 @@ import assert from 'node:assert/strict';
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HTML = readFileSync(join(REPO_ROOT, 'index.html'), 'utf8');
 
-/** index.html 里最后一段有内容的 <script>…</script> 的内容 = 应用逻辑 */
+/** src/ 下全部模块源码拼接 = 应用逻辑（拆成多模块后自动覆盖新增文件） */
 const JS = (() => {
-  const re = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
-  let last = '';
-  let m;
-  while ((m = re.exec(HTML)) !== null) if (m[1].trim()) last = m[1];
-  return last;
+  const files = [];
+  (function walk(dir) {
+    const entries = readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(mjs|js)$/.test(e.name)) files.push(p);
+    }
+  })(join(REPO_ROOT, 'src'));
+  // 取材自检：扫不到模块时立刻失败，避免断言在空字符串上静默全绿
+  if (files.length === 0) throw new Error('src/ 下没扫到任何模块，取材范围有误');
+  return files.map((f) => readFileSync(f, 'utf8')).join('\n');
 })();
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -87,7 +87,7 @@ const SINGLE_ROW = [
 ];
 
 const PROBE = `
-<script>
+<script type="module">
 (function(){
   // 强制展开所有条件显示的区块，让每一行都参与布局
   var tb = document.getElementById('trackBody'); if (tb) tb.classList.add('show');
