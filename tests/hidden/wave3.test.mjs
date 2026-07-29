@@ -121,6 +121,16 @@ function busyCallAnyText(where) {
   return new RegExp(`showBusy\\([\\s\\S]{0,160}?(['"\`])${where}\\1\\s*\\)`);
 }
 
+/** 解码层经回调交出提示语：onProgress(<文案>)。下层不碰界面 DOM，挂载点在注入处声明。 */
+function progressCall(text) {
+  return new RegExp(`onProgress\\s*\\(\\s*(['"\`])${esc(text)}\\1`);
+}
+
+/** 回调注入处声明挂载点：onProgress: text => showBusy(text, <挂载点>) */
+function progressMount(where) {
+  return new RegExp(`onProgress\\s*:[^,}]*showBusy\\([^)]*(['"\`])${where}\\1`);
+}
+
 /** 文案总表逐字文案 */
 const T = {
   busyHeic: '正在把 HEIC 转成 JPG…',       // §4.2 busy（HEIC）
@@ -197,7 +207,7 @@ const BUSY_ROWS = [
     host: null, // 全脚本范围
     text: T.busyHeic,
     where: 'photo',
-    optional: true, // 'photo' 是默认值，允许省略实参
+    viaCallback: true, // 解码层不碰 DOM：文案经 onProgress 交出，挂载点在注入处声明
     spec: '§4.2 / §3.9：HEIC 转换处的 busy 应挂在照片卡（photo），文案逐字为「正在把 HEIC 转成 JPG…」',
   },
   {
@@ -225,6 +235,17 @@ for (const row of BUSY_ROWS) {
       const f = fn(row.host);
       assert.ok(f, `§3.8：应用脚本里应存在函数 ${row.host}`);
       scope = f.body;
+    }
+    if (row.viaCallback) {
+      assert.ok(
+        progressCall(row.text).test(scope),
+        `${row.spec}（提示语应经 onProgress 回调交出）`,
+      );
+      assert.ok(
+        progressMount(row.where).test(JS),
+        `${row.spec}（注入处应落到 showBusy(text, '${row.where}')）`,
+      );
+      return;
     }
     assert.ok(busyCall(row.text, row.where, row.optional).test(scope), row.spec);
   });

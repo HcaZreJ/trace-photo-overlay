@@ -102,6 +102,16 @@ function busyCall(text, where, optional = false) {
   );
 }
 
+/** 解码层经回调交出提示语：onProgress(<文案>)。下层不碰界面 DOM，挂载点在注入处声明。 */
+function progressCall(text) {
+  return new RegExp(`onProgress\\s*\\(\\s*(['"\`])${esc(text)}\\1`);
+}
+
+/** 回调注入处声明挂载点：onProgress: text => showBusy(text, <挂载点>) */
+function progressMount(where) {
+  return new RegExp(`onProgress\\s*:[^,}]*showBusy\\([^)]*(['"\`])${where}\\1`);
+}
+
 /** 文案总表逐字文案 */
 const T = {
   busyHeic: '正在把 HEIC 转成 JPG…',       // §4.2
@@ -129,9 +139,15 @@ test('wave3_showBusy_三处挂载点与文案', () => {
     `§3.9：hideBusy 应接挂载点参数 hideBusy(where)，当前参数表为 (${hide.params.join(', ')})`
   );
 
+  // 解码层不碰界面 DOM：文案由它经 onProgress 交出，挂载点在注入处声明。
+  // 「HEIC 转换的提示挂在照片卡」这条规格由下面两条合起来守。
   assert.ok(
-    busyCall(T.busyHeic, 'photo', true).test(JS),
-    `§4.2 / §3.8：HEIC 转换处应调用 showBusy('${T.busyHeic}', 'photo')`
+    progressCall(T.busyHeic).test(JS),
+    `§4.2 / §3.8：HEIC 转换处应以 onProgress('${T.busyHeic}') 把提示语交给调用方`
+  );
+  assert.ok(
+    progressMount('photo').test(JS),
+    `§3.8：照片链路注入的 onProgress 应落到 showBusy(text, 'photo')`
   );
 
   const track = fn('loadTrackFiles');

@@ -4,20 +4,21 @@
  * 浏览器与 Node 测试共用同一份实现。
  * ============================================================ */
 
-import { projectTrack } from "./core/geo.mjs";
 import {
   trackDistanceKm, trackDurationSec, avgSpeedKmh, paceSecPerKm, elevationGainM,
   formatDuration, formatPace,
 } from "./core/metrics.mjs";
-import { layoutTextBlockX } from "./core/text-layout.mjs";
 import { buildStoreZip } from "./core/zip.mjs";
 import { parseHex, formatHex, rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb } from "./core/color.mjs";
 import { parseTrackFile } from "./parse/index.mjs";
+import { rebuildOverlay } from "./render/track-overlay.mjs";
+import { renderTrackThumb } from "./render/track-thumb.mjs";
+import { ensureFontsReady } from "./render/text-card.mjs";
+import { drawCell, compositeHighRes, canvasToBytes } from "./render/composite.mjs";
+import { warmHeic } from "./photo/decode.mjs";
+import { loadImage, cachedLoadImage, handleFile, fillFrom } from "./photo/load.mjs";
 
 // ==================== 常量与状态 ====================
-const CELL_MAX = 1600;            // 单张照片缩放后最大边
-const CUSTOM_CELL_SIZE = 800;     // 轨迹叠层单格尺寸
-const CUSTOM_FULL_SIZE = CUSTOM_CELL_SIZE * 3;
 const PREVIEW_SIZE = 300;
 const SWATCH_COLORS = ['#fb923c','#f87171','#4ade80','#38bdf8','#a78bfa','#fde047','#ffffff'];
 
@@ -39,178 +40,19 @@ const imageCache = new Map();
 
 const $ = id => document.getElementById(id);
 
-// ==================== HEIC / 实况照片 转换 ====================
-// 实况/动态照片：安卓单文件 JPG 末尾内嵌 MP4，按 XMP 元数据切出静态帧。纯前端无依赖。
-function indexOfBytes(hay, needle){
-  for(let i=0;i<=hay.length-needle.length;i++){
-    let ok=true; for(let j=0;j<needle.length;j++){ if(hay[i+j]!==needle[j]){ok=false;break;} }
-    if(ok) return i;
-  }
-  return -1;
-}
-async function extractMotionPhoto(file){
-  if(!file.type.startsWith('image/')) return null;
-  try{
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const head = bytes.slice(0, Math.min(131072, bytes.byteLength));
-    const text = new TextDecoder().decode(head);
-    const s = text.indexOf('<x:xmpmeta'); if(s===-1) return null;
-    const e = text.indexOf('</x:xmpmeta>')+12; if(e<12) return null;
-    const xmp = text.slice(s,e);
-    let vlen=0,m;
-    if((m=xmp.match(/Item:Length="(\d+)"/))) vlen=parseInt(m[1]);
-    if(!vlen && (m=xmp.match(/GCamera:MicroVideoOffset="(\d+)"/))) vlen=parseInt(m[1]);
-    if(!vlen && (m=xmp.match(/OpCamera:VideoLength="(\d+)"/))) vlen=parseInt(m[1]);
-    if(!vlen){
-      const search=bytes.slice(0,Math.min(262144,bytes.byteLength));
-      const idx=indexOfBytes(search,[0x66,0x74,0x79,0x70]); // "ftyp"
-      if(idx>0) vlen=bytes.byteLength-(idx-4);
-    }
-    if(isNaN(vlen)||vlen<=0||vlen>=bytes.byteLength) return null;
-    const imgSize=bytes.byteLength-vlen; if(imgSize<=0) return null;
-    return new Blob([bytes.slice(0,imgSize)],{type:'image/jpeg'});
-  }catch(_){ return null; }
-}
-let heicReady=false, heicLoading=null;
-function ensureHeic(){
-  if(heicReady) return Promise.resolve(true);
-  if(heicLoading) return heicLoading;
-  heicLoading = new Promise(res=>{
-    const s=document.createElement('script');
-    s.src='./heic2any.min.js';  // 本地托管，彻底离线
-    s.onload=()=>{ heicReady=true; res(true); };
-    s.onerror=()=>res(false);
-    document.head.appendChild(s);
-  });
-  return heicLoading;
-}
-// HEIC 解码 Worker 池：把 heic2any 放到后台线程，多核并行、不卡界面。纯浏览器特性、无后端、不联网（仍 importScripts 本地 heic2any）。
-// heic2any 编码 JPEG 时依赖 document.createElement('canvas')，Worker 里无 DOM，故用 OffscreenCanvas 打垫片（已实测可行）。
-// file:// 下浏览器禁止 Worker 跨源 importScripts，HEIC_WORKER_N=0 时自动回退主线程。
-const HEIC_WORKER_N = (typeof Worker==='function' && typeof OffscreenCanvas==='function' && location.protocol!=='file:')
-  ? Math.min(navigator.hardwareConcurrency||2, 4) : 0;
-let _heicPool;
-function heicPool(){
-  if(_heicPool!==undefined) return _heicPool;
-  if(!HEIC_WORKER_N) return (_heicPool=null);
-  const src="self.window=self;self.document={title:'',createElement:t=>{if(t!=='canvas')return{};const o=new OffscreenCanvas(1,1);o.toBlob=(cb,ty,q)=>o.convertToBlob({type:ty||'image/png',quality:q}).then(cb).catch(()=>cb(null));return o;}};"
-    +"self.onmessage=async e=>{const d=e.data;if(d.warm){try{if(!self.heic2any)importScripts(d.scriptUrl);}catch(_){}self.postMessage({warm:true});return;}try{if(!self.heic2any)importScripts(d.scriptUrl);const out=await heic2any({blob:new Blob([d.buffer],{type:'image/heic'}),toType:'image/jpeg',quality:0.9});const r=Array.isArray(out)?out[0]:out;const ab=await r.arrayBuffer();self.postMessage({id:d.id,ok:true,buffer:ab},[ab]);}catch(err){self.postMessage({id:d.id,ok:false,error:String(err&&err.message||err)});}};";
-  try{
-    const blobUrl=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
-    const scriptUrl=new URL('./heic2any.min.js',location.href).href;
-    const workers=[],jobs=new Map(),q=[]; let seq=0,warmed=false;
-    const pump=()=>{ for(const w of workers){ if(w._busy) continue; const job=q.shift(); if(!job) break; w._busy=true; jobs.set(job.id,{job,w}); w.postMessage({id:job.id,buffer:job.buffer,scriptUrl},[job.buffer]); } };
-    for(let i=0;i<HEIC_WORKER_N;i++){
-      const w=new Worker(blobUrl); w._busy=false;
-      w.onmessage=ev=>{ if(ev.data.warm) return; const rec=jobs.get(ev.data.id); if(!rec) return; jobs.delete(ev.data.id); rec.w._busy=false; ev.data.ok?rec.job.resolve(new Blob([ev.data.buffer],{type:'image/jpeg'})):rec.job.reject(new Error(ev.data.error||'worker decode failed')); pump(); };
-      w.onerror=()=>{}; workers.push(w);
-    }
-    _heicPool={
-      run:file=>file.arrayBuffer().then(ab=>new Promise((resolve,reject)=>{ q.push({id:++seq,buffer:ab,resolve,reject}); pump(); })),
-      warm:()=>{ if(warmed) return; warmed=true; for(const w of workers) w.postMessage({warm:true,scriptUrl}); },
-    };
-  }catch(_){ _heicPool=null; }
-  return _heicPool;
-}
-// 预热：点上传时就把解码库装进 Worker（或主线程兜底），与挑文件并行，第一张 HEIC 不再等下载
-function warmHeic(){ const p=heicPool(); if(p) p.warm(); else ensureHeic(); }
-// 原生快路径：Safari/iOS 的浏览器自带 HEIC 解码，createImageBitmap 可直接解 → 秒级，跳过 heic2any。
-// 其它浏览器（Chrome/Firefox）不支持，会抛错，返回 null 交给 heic2any 兜底。
-async function decodeHeicNative(file){
-  if(typeof createImageBitmap!=='function') return null;
-  try{
-    const bm=await createImageBitmap(file);
-    const c=document.createElement('canvas'); c.width=bm.width; c.height=bm.height;
-    c.getContext('2d').drawImage(bm,0,0); if(bm.close) bm.close();
-    return await new Promise(r=>c.toBlob(b=>r(b),'image/jpeg',0.92));
-  }catch(_){ return null; }
-}
-async function autoConvertPhoto(file){
-  const name=(file.name||'').toLowerCase();
-  if(name.endsWith('.heic')||name.endsWith('.heif')||file.type==='image/heic'||file.type==='image/heif'){
-    showBusy('正在把 HEIC 转成 JPG…','photo');
-    const nat=await decodeHeicNative(file); if(nat) return nat; // Safari/iOS 原生秒解
-    const pool=heicPool();
-    if(pool){ try{ return await pool.run(file); }catch(_){} } // Chrome 等：Worker 池并行解码，不卡界面
-    if(await ensureHeic() && window.heic2any){             // 主线程兜底（file:// 或 Worker 不可用）
-      try{
-        const out=await heic2any({blob:file,toType:'image/jpeg',quality:0.9});
-        return Array.isArray(out)?out[0]:out;
-      }catch(_){}
-    }
-  }
-  if(file.type==='image/jpeg'||name.endsWith('.jpg')||name.endsWith('.jpeg')){
-    const f=await extractMotionPhoto(file); if(f) return f;
-  }
-  return file;
-}
+// ==================== 轨迹渲染的取值口 ====================
+// 渲染层从参数取颜色与线宽，这里是唯一从控件读它们的地方。
+function repaintOverlay(){ overlayCells = rebuildOverlay(trackPoints,$('trackColor').value,+$('trackWidth').value); }
+function repaintThumb(){ renderTrackThumb($('trackThumb'),trackPoints,$('trackColor').value,+$('trackWidth').value,trackOpacity); }
 
-// ==================== 轨迹渲染与切片 ====================
-function strokePath(ctx,proj,color,width){
-  ctx.strokeStyle=color; ctx.lineWidth=width; ctx.lineCap='round'; ctx.lineJoin='round';
-  ctx.beginPath(); ctx.moveTo(proj.points[0].x,proj.points[0].y);
-  for(let i=1;i<proj.points.length;i++) ctx.lineTo(proj.points[i].x,proj.points[i].y);
-  ctx.stroke();
-}
-function rebuildOverlay(){
-  if(!trackPoints){ overlayCells=new Array(9).fill(null); return; }
-  const color=$('trackColor').value, width=+$('trackWidth').value;
-  const full=document.createElement('canvas');
-  full.width=full.height=CUSTOM_FULL_SIZE;
-  strokePath(full.getContext('2d'),projectTrack(trackPoints,CUSTOM_FULL_SIZE),color,width);
-  overlayCells=[];
-  for(let row=0;row<3;row++) for(let col=0;col<3;col++){
-    const c=document.createElement('canvas'); c.width=c.height=CUSTOM_CELL_SIZE;
-    c.getContext('2d').drawImage(full,col*CUSTOM_CELL_SIZE,row*CUSTOM_CELL_SIZE,CUSTOM_CELL_SIZE,CUSTOM_CELL_SIZE,0,0,CUSTOM_CELL_SIZE,CUSTOM_CELL_SIZE);
-    overlayCells.push(c);
-  }
-}
-function renderTrackThumb(){
-  const canvas=$('trackThumb'); const size=160;
-  canvas.width=canvas.height=size;
-  const ctx=canvas.getContext('2d');
-  ctx.clearRect(0,0,size,size);
-  ctx.fillStyle='rgba(0,0,0,.3)'; ctx.fillRect(0,0,size,size);
-  if(trackPoints){
-    const proj=projectTrack(trackPoints,size);
-    ctx.globalAlpha=trackOpacity;
-    strokePath(ctx,proj,$('trackColor').value,Math.max(1.5,+$('trackWidth').value*size/CUSTOM_FULL_SIZE));
-    ctx.globalAlpha=1;
-  }
-  ctx.strokeStyle='rgba(255,255,255,.15)'; ctx.lineWidth=.5;
-  for(let i=1;i<3;i++){
-    ctx.beginPath();ctx.moveTo(i*size/3,0);ctx.lineTo(i*size/3,size);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(0,i*size/3);ctx.lineTo(size,i*size/3);ctx.stroke();
-  }
-}
-
-// ==================== 图片上传与缩放 ====================
-function loadImage(src){
-  return new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=()=>rej(); i.src=src; });
-}
-function cachedLoadImage(src){
-  if(imageCache.has(src)) return Promise.resolve(imageCache.get(src));
-  return loadImage(src).then(i=>{ imageCache.set(src,i); return i; });
-}
-async function handleFile(file,idx){
-  try{
-    const blob=await autoConvertPhoto(file);
-    const dataUrl=await new Promise(r=>{ const fr=new FileReader(); fr.onload=e=>r(e.target.result); fr.readAsDataURL(blob); });
-    const img=await loadImage(dataUrl);
-    const maxSide=Math.max(img.naturalWidth,img.naturalHeight);
-    const scale=Math.min(1,CELL_MAX/maxSide);
-    const w=Math.round(img.naturalWidth*scale),h=Math.round(img.naturalHeight*scale);
-    const c=document.createElement('canvas'); c.width=w;c.height=h;
-    c.getContext('2d').drawImage(img,0,0,w,h);
-    images[idx]=c.toDataURL('image/jpeg',0.9);
-    renderGrid(); updatePreview();
-  }finally{ hideBusy('photo'); }
-}
-function fillFrom(files,startIdx){
-  let next = startIdx!=null ? startIdx : images.findIndex(v=>v===null);
-  if(next===-1) return;
-  for(const f of files){ if(next>=9) break; handleFile(f,next++); }
-}
+// ==================== 照片入格的注入点 ====================
+// 照片层不碰界面 DOM：照片数组与三处界面反馈（提示、刷新、收尾）在这里注入。
+const photoHooks = {
+  images,
+  onProgress: text => showBusy(text,'photo'),
+  onFilled: () => { renderGrid(); updatePreview(); },
+  onSettled: () => hideBusy('photo'),
+};
 
 // ==================== 九宫格渲染 + 原生拖拽交换 ====================
 let dragSrc=null;
@@ -244,82 +86,11 @@ function triggerSingle(idx){
   warmHeic(); // 后台预热解码库（Worker 池或主线程），与用户挑文件并行，第一张 HEIC 不再等下载
   const input=document.createElement('input');
   input.type='file'; input.accept='image/*,.heic,.heif';
-  input.onchange=()=>{ if(input.files[0]) handleFile(input.files[0],idx); };
+  input.onchange=()=>{ if(input.files[0]) handleFile(input.files[0],idx,photoHooks); };
   input.click();
 }
 
 // ==================== 合成预览 ====================
-// 在照片上画 Strava 风格数据卡：标题/日期 + 竖排指标(标签小字+数值大字) + 右下角轨迹缩略图
-// 内嵌字体需先加载，canvas 才会真正用它绘制（否则静默回退系统字体）。缓存一次性 Promise。
-let _fontsReady=null;
-function ensureFontsReady(){
-  if(_fontsReady) return _fontsReady;
-  const specs=[];
-  for(const fam of ['Inter','Oswald','Nunito']) for(const wt of [600,800]) specs.push(`${wt} 40px ${fam}`);
-  _fontsReady=(document.fonts&&document.fonts.load)
-    ? Promise.all(specs.map(s=>document.fonts.load(s))).catch(()=>{})
-    : Promise.resolve();
-  return _fontsReady;
-}
-function drawTextCard(ctx){
-  const t=textOverlay;
-  const w=ctx.canvas.width,h=ctx.canvas.height;
-  // 文字始终排进居中的 1:1 正方形区域（与轨迹叠层同框）。非 1:1 照片在九宫格里只显示中心方形缩略图，
-  // 限定到该方形才能保证标题/数据都被一眼看见，且预览与导出一致。
-  const S=Math.min(w,h), ox=(w-S)/2, oy=(h-S)/2;
-  const op=t.opacity==null?1:t.opacity;
-  const items=METRICS.filter(m=>t.metrics[m.key].show && t.metrics[m.key].value.trim())
-                     .map(m=>({label:m.label,value:t.metrics[m.key].value.trim()}));
-  if(!t.title && !t.date && !items.length) return;
-  // 逐行布局（顶对齐）：标签小字 + 数值大字，组间留间距，标签紧贴其数值
-  const lines=[];
-  if(t.title) lines.push({text:t.title,size:S*0.088,bold:1,gap:0});
-  if(t.date)  lines.push({text:t.date,size:S*0.046,dim:1,gap:S*0.012});
-  for(const it of items){
-    lines.push({text:it.label,size:S*0.043,dim:1,gap:S*0.034});
-    lines.push({text:it.value,size:S*0.078,bold:1,gap:S*0.007});
-  }
-  const pad=S*0.06;
-  // 竖向：内容过高时整体等比缩小，塞进方形可用高度
-  let totalH=0; for(const ln of lines) totalH+=ln.gap+ln.size;
-  const maxH=S-pad*2;
-  if(totalH>maxH){ const s=maxH/totalH; for(const ln of lines){ ln.size*=s; ln.gap*=s; } totalH=maxH; }
-  ctx.save();
-  ctx.textBaseline='top'; ctx.lineJoin='round'; ctx.miterLimit=2;
-  const fontOf=ln=>`${ln.bold?800:600} ${Math.round(ln.size)}px ${t.font}`;
-  // 横向：量出每行宽度；最宽行超过可用宽则整体再缩，保证左右都不溢出
-  let widths=lines.map(ln=>{ ctx.font=fontOf(ln); return ctx.measureText(ln.text).width; });
-  const avail=S-pad*2, maxW=widths.length?Math.max(...widths):0;
-  if(maxW>avail){ const s=avail/maxW; for(const ln of lines){ ln.size*=s; ln.gap*=s; } widths=widths.map(x=>x*s); totalH=0; for(const ln of lines) totalH+=ln.gap+ln.size; }
-  // 位置=文字块贴方形哪侧（恒在方形内），对齐=块内各行排列；最后整体平移到居中方形
-  const layout=layoutTextBlockX(widths,{hpos:t.hpos,align:t.align,pad,width:S});
-  let y=oy+S-pad-totalH;
-  for(let i=0;i<lines.length;i++){
-    const ln=lines[i], lx=layout.lines[i], x=ox+lx.x;
-    y+=ln.gap;
-    ctx.textAlign=lx.textAlign;
-    ctx.font=fontOf(ln);
-    // 描边+阴影保证任意背景可读，不压暗整张图；颜色/字体/对齐/透明度由用户选取
-    ctx.lineWidth=Math.max(2,ln.size*0.1); ctx.strokeStyle=t.strokeColor;
-    ctx.shadowColor='rgba(0,0,0,0.5)'; ctx.shadowBlur=S*0.02; ctx.shadowOffsetY=S*0.0025;
-    ctx.globalAlpha=op; ctx.strokeText(ln.text,x,y);
-    ctx.shadowColor='transparent';
-    ctx.fillStyle=t.textColor; ctx.globalAlpha=(ln.dim?0.92:1)*op;
-    ctx.fillText(ln.text,x,y);
-    y+=ln.size;
-  }
-  ctx.restore();
-}
-// 预览格恒显示 1:1 居中裁切（= 朋友圈九宫格网格所见）。不裁切的完整照片在点开的大图（openModal）里看。
-function drawCell(ctx,userImg,overlay,idx){
-  const cw=ctx.canvas.width,ch=ctx.canvas.height;
-  const iw=userImg.naturalWidth||userImg.width, ih=userImg.naturalHeight||userImg.height;
-  ctx.clearRect(0,0,cw,ch);
-  const side=Math.min(iw,ih), sx=(iw-side)/2, sy=(ih-side)/2;
-  ctx.drawImage(userImg,sx,sy,side,side,0,0,cw,ch);
-  if(overlay){ ctx.globalAlpha=trackOpacity; ctx.drawImage(overlay,0,0,cw,ch); ctx.globalAlpha=1; }
-  if(textOverlay.enabled && idx===textOverlay.cell) drawTextCard(ctx);
-}
 // 两颗清除按钮只在真的有东西可清时露出：常驻的「清空照片 / 清除轨迹」点下去没反应，会让人以为界面坏了。
 // 两颗同装同位，所以显示条件也同一套写法。
 function syncClearButtons(){
@@ -344,7 +115,7 @@ function updatePreview(){
     if(images[i]){
       const c=document.createElement('canvas'); c.width=c.height=PREVIEW_SIZE; grid.appendChild(c);
       c.title='查看点开后的大图'; c.addEventListener('click',()=>openModal(i));
-      cachedLoadImage(images[i]).then(img=>ensureFontsReady().then(()=>drawCell(c.getContext('2d'),img,overlayCells[i],i)));
+      cachedLoadImage(images[i],imageCache).then(img=>ensureFontsReady().then(()=>drawCell(c.getContext('2d'),img,overlayCells[i],i,{trackOpacity,textOverlay,METRICS})));
     }else{
       const ph=document.createElement('div'); ph.className='ph'; ph.textContent='?'; grid.appendChild(ph);
     }
@@ -354,7 +125,7 @@ function updatePreview(){
 function openModal(idx){
   if(!images[idx]) return;
   showBusy('正在生成大图…','export');
-  compositeHighRes(idx).then(cv=>{
+  compositeHighRes(idx,compositeState()).then(cv=>{
     const mc=$('modalCanvas'); mc.width=cv.width; mc.height=cv.height;
     mc.getContext('2d').drawImage(cv,0,0);
     $('modalCap').textContent = cropMode==='keep'
@@ -365,27 +136,9 @@ function openModal(idx){
 }
 function closeModal(){ $('modal').hidden=true; const mc=$('modalCanvas'); mc.width=mc.height=0; }
 
-// ==================== 高清合成 + 导出 ====================
-async function compositeHighRes(idx){
-  if(textOverlay.enabled && idx===textOverlay.cell) await ensureFontsReady();
-  const img=await loadImage(images[idx]);
-  const iw=img.naturalWidth,ih=img.naturalHeight;
-  const c=document.createElement('canvas'); const ctx=c.getContext('2d');
-  const overlay=overlayCells[idx];
-  if(cropMode==='keep'){
-    c.width=iw;c.height=ih; ctx.drawImage(img,0,0,iw,ih);
-    if(overlay){ const side=Math.min(iw,ih); ctx.globalAlpha=trackOpacity; ctx.drawImage(overlay,(iw-side)/2,(ih-side)/2,side,side); ctx.globalAlpha=1; }
-  }else{
-    const side=Math.min(iw,ih), sx=(iw-side)/2, sy=(ih-side)/2;
-    c.width=c.height=side; ctx.drawImage(img,sx,sy,side,side,0,0,side,side);
-    if(overlay){ ctx.globalAlpha=trackOpacity; ctx.drawImage(overlay,0,0,side,side); ctx.globalAlpha=1; }
-  }
-  if(textOverlay.enabled && idx===textOverlay.cell) drawTextCard(ctx);
-  return c;
-}
-function canvasToBytes(canvas){
-  return new Promise(res=>canvas.toBlob(b=>b.arrayBuffer().then(a=>res(new Uint8Array(a))),'image/jpeg',0.92));
-}
+// ==================== 导出 ====================
+// 合成层不持有应用状态：每次合成前把当前状态与图片加载器打包交给它。
+const compositeState = () => ({ images, overlayCells, cropMode, trackOpacity, textOverlay, METRICS, loadImage });
 // 合成期间 openModal 也走 'export' 挂载点，它先结束时会把按钮外观恢复成可点，
 // 所以并发防护靠这个标志，而不是靠按钮的 disabled 外观 —— 否则会导出两份 ZIP。
 let exporting=false;
@@ -397,7 +150,7 @@ async function doDownload(){
   try{
     const files=[];
     for(let i=0;i<9;i++){
-      const canvas=await compositeHighRes(i);
+      const canvas=await compositeHighRes(i,compositeState());
       files.push({name:`${i+1}.jpg`,data:await canvasToBytes(canvas)});
     }
     const zip=buildStoreZip(files);
@@ -473,7 +226,7 @@ function recomputeTrack(){
   $('trackBody').classList.add('show');
   renderFileList();
   fillMetricsFromTrack(trackPoints);
-  rebuildOverlay(); renderTrackThumb(); updatePreview();
+  repaintOverlay(); repaintThumb(); updatePreview();
 }
 function escHtml(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function renderFileList(){
@@ -525,18 +278,18 @@ function init(){
   $('trackInput').addEventListener('change',e=>{ if(e.target.files.length) loadTrackFiles(Array.from(e.target.files)); e.target.value=''; });
   bindDrop($('trackDrop'),f=>/\.(gpx|kml|geojson|json|tcx|xml|csv|txt|fit)$/i.test(f.name),fs=>loadTrackFiles(fs));
   $('fileList').addEventListener('click',e=>{ const b=e.target.closest('button[data-act]'); if(b) trackFileAction(b.dataset.act,+b.dataset.i); });
-  bindColorDisplay('trackColor','trackColorHex',()=>{ syncSwatch(); rebuildOverlay(); renderTrackThumb(); updatePreview(); });
+  bindColorDisplay('trackColor','trackColorHex',()=>{ syncSwatch(); repaintOverlay(); repaintThumb(); updatePreview(); });
   bindColorDisplay('textColorPick','textColorHex',v=>{ textOverlay.textColor=v; updatePreview(); });
   bindColorDisplay('strokeColorPick','strokeColorHex',v=>{ textOverlay.strokeColor=v; updatePreview(); });
-  bindRangeNumber('trackWidth','trackWidthV',debounce(()=>{ rebuildOverlay(); renderTrackThumb(); updatePreview(); },120));
-  bindRangeNumber('trackOpacity','trackOpacityV',()=>{ trackOpacity=+$('trackOpacity').value/100; renderTrackThumb(); updatePreview(); });
+  bindRangeNumber('trackWidth','trackWidthV',debounce(()=>{ repaintOverlay(); repaintThumb(); updatePreview(); },120));
+  bindRangeNumber('trackOpacity','trackOpacityV',()=>{ trackOpacity=+$('trackOpacity').value/100; repaintThumb(); updatePreview(); });
   $('trackClear').addEventListener('click',clearTrack);
 
   // 照片
   $('batchBtn').addEventListener('click',()=>{ warmHeic(); $('batchInput').click(); });
-  $('batchInput').addEventListener('change',e=>{ fillFrom(Array.from(e.target.files)); e.target.value=''; });
+  $('batchInput').addEventListener('change',e=>{ fillFrom(Array.from(e.target.files),null,photoHooks); e.target.value=''; });
   $('clearBtn').addEventListener('click',()=>{ images.fill(null); imageCache.clear(); renderGrid(); updatePreview(); });
-  bindDrop($('grid9'),f=>f.type.startsWith('image/')||/\.(heic|heif|jpg|jpeg|png|webp)$/i.test(f.name),fs=>fillFrom(fs));
+  bindDrop($('grid9'),f=>f.type.startsWith('image/')||/\.(heic|heif|jpg|jpeg|png|webp)$/i.test(f.name),fs=>fillFrom(fs,null,photoHooks));
 
   // 裁切模式
   $('modeCrop').addEventListener('click',()=>setMode('crop'));

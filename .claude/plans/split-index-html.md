@@ -540,4 +540,37 @@ T2 至 T9 依次改动 `src/main.mjs` 或 `index.html`,按同文件串行。T0 �
 
 ## Status
 
-In Progress —— Wave 1 开工。
+In Progress。分支 `worktree-split-index-html`。
+
+| 单元 | 状态 | 结果 |
+|---|---|---|
+| T0 修 core.mjs 两处漂移 | 完成 | `extractGeoJSONCoords` 保留 `ele`；`features`/`geometries` 取两侧并集保留 `Array.isArray` 守卫（畸形文件返回空数组而非抛错）；新增 14 个用例 |
+| T1 layout 测试基础设施 | 完成 | 本地 http server 取代 `file://`，改造前后几何输出 SHA-256 一致 |
+| T2 字体外置 | 完成 | 145 751 字符 base64 → `assets/fonts/` 三个 woff2 共 109 KB，`wOF2` 魔数校验通过 |
+| T3 CSS 拆分 | 完成 | `styles/` 下六个连续区间文件，拼回与原 `<style>` 块逐字节一致，link 顺序等于原级联顺序 |
+| T4 JS 迁出 + 删副本 | 完成 | `index.html` 1970 → 219 行；24 处副本定义删除；`main.mjs` 1474 → 1156 行 |
+| T5 core 层拆分 | 完成 | 五个模块，七个源码段切割后零差异，跨段调用为零 |
+| T6 parse 层拆分 | 完成 | 五个模块，`fit.mjs` 走 `git mv` 零增删 |
+| T7 render 层 | 进行中 | |
+| T8 photo 层 + Worker 外置 | 进行中 | |
+| T9 ui 层 + 取色器四拆 | 待开始 | |
+| T10 测试重组 | 待开始 | |
+| T11 文档更新 | 待开始 | |
+
+### 计划外的产出
+
+**`tests/smoke.test.mjs`（九项）与 `tests/helpers/browser.mjs`。** 原 plan 的测试策略只有静态断言与几何断言，两者都测不到「应用还跑不跑」——而本 plan 要把 1476 行搬进约 25 个模块并改若干签名，缺一个行为验收工具。这一份在真实 Chrome 里跑完整链路：module 加载 → import 纯函数模块 → DOMParser 解析 GPX → 指标计算 → 批量上传 9 张照片 → 九宫格填满 → 预览重建 → 改轨迹颜色后缩略图变色。第 9 项专门守 T7 的签名改动（渲染层从参数取色而非读 DOM），第 6–8 项守 T8 的回调注入。
+
+`tests/helpers/browser.mjs` 把静态服务器、Chrome 探测、`renderWithProbe` 抽成共用，`layout.test.mjs` 因此从 226 行降到 149 行。
+
+### 过程中修正的三处取材缺陷
+
+拆文件让三处原本靠 `index.html` 单文件形态成立的取材失效，都已改为显式来源并加自检哨兵（取材失效时报错，而非在空字符串上静默全绿）：
+
+- `wave1` 抓 `<style>` 块 → 改为从 `index.html` 的 `<link>` 列表推导并按序拼接，级联顺序天然一致，将来加新 CSS 文件自动覆盖。
+- `wave3` 切「最后一段有内容的 `<script>`」 → 改为递归扫 `src/` 下全部模块。
+- `wave2` 靠 `</style>` 定位 → 改为取 `<body>` 内容。另引入「`index.html` + `src/` 源码并集」供四条文案断言使用：指标行的 placeholder 由 JS 动态生成，文案搬进模块后正面断言查不到、负面断言（旧文案不应出现）会变成假阴性。
+
+### 关联
+
+SEO 优化另开 GitHub issue #7 跟踪，不在本 plan 范围。

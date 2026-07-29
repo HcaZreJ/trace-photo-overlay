@@ -8,6 +8,7 @@
 // 找不到 Chrome 时整组跳过——仓库没有 CI，测试只在本地跑。
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { CHROME, renderWithProbe } from './helpers/browser.mjs';
 
 /* 驱动脚本用 module，才会排在 index.html 的 main.mjs 之后执行；
@@ -99,6 +100,22 @@ const DRIVER = `
       if (countPurple(document.getElementById('trackThumb')) > 0) break;
     }
     out.thumbPurpleAfter = countPurple(document.getElementById('trackThumb'));
+
+    // HEIC Worker 的两个路径基准不同，搞错了不报错、只会静默退化成「HEIC 转不了」：
+    // worker 脚本里的库路径相对 worker 自身解析，主线程注入那条相对页面解析。
+    // 这里按 worker 自身的基准解析一次，确认真能取到库。
+    // （Worker 的运行时行为在此测不了：主线程 setTimeout 走 --virtual-time-budget 的虚拟时钟，
+    //   瞬间到期，而 Worker 在独立线程走真实时钟，回复必然赶不上。）
+    out.stage = 'worker-assets';
+    const wUrl = new URL('src/photo/heic-worker.js', location.href);
+    const wRes = await fetch(wUrl);
+    out.workerScriptStatus = wRes.status;
+    out.workerScriptType = wRes.headers.get('content-type');
+    const libUrl = new URL('../../vendor/heic2any.min.js', wUrl);
+    const libRes = await fetch(libUrl);
+    out.libPath = libUrl.pathname;
+    out.libStatus = libRes.status;
+    out.libBytes = libRes.ok ? (await libRes.blob()).size : 0;
 
     out.stage = 'read-back';
     out.filledCells = document.querySelectorAll('.cell.filled').length;
@@ -217,4 +234,28 @@ test('smoke_改轨迹颜色后渲染层用的是新颜色', { skip: !CHROME && '
     r.thumbPurpleAfter > 20,
     `改成 #7f00ff 后缩略图应出现紫色轨迹线，实际紫色像素 ${r.thumbPurpleAfter} 个`,
   );
+});
+
+test('smoke_HEIC Worker 脚本与它引用的库按 worker 基准都可达', { skip: !CHROME && '本机找不到 Chrome' }, () => {
+  assert.equal(r.workerScriptStatus, 200, 'src/photo/heic-worker.js 取不到');
+  assert.match(
+    r.workerScriptType || '', /javascript/,
+    `Worker 脚本的 Content-Type 应含 javascript，实际「${r.workerScriptType}」`,
+  );
+  assert.equal(r.libPath, '/vendor/heic2any.min.js',
+    `按 worker 脚本基准解析库路径应落在 /vendor/，实际 ${r.libPath}`);
+  assert.equal(r.libStatus, 200, 'heic2any 按 worker 基准解析后取不到 —— 检查 heic-worker.js 里的相对路径');
+  assert.ok(r.libBytes > 1_000_000, `heic2any 应约 1.35 MB，实际 ${r.libBytes} 字节`);
+});
+
+// 不依赖浏览器：Worker 必须是 classic script。importScripts 只存在于 classic worker，
+// 而 heic2any 是 UMD 库没有 ESM 版——写成 module worker 会让整条 HEIC 路径静默失效。
+test('heic-worker.js 是 classic script 且用 importScripts 加载本地库', () => {
+  const src = readFileSync(new URL('../src/photo/heic-worker.js', import.meta.url), 'utf8');
+  assert.ok(
+    !/^\s*(import|export)\s/m.test(src),
+    'Worker 脚本里不能出现 import / export —— 那会让它成为 module worker，importScripts 不可用',
+  );
+  assert.match(src, /importScripts\(/, 'Worker 应以 importScripts 加载 heic2any');
+  assert.match(src, /vendor\/heic2any\.min\.js/, '引用的库应是 vendor/ 下的本地文件，不走 CDN');
 });
