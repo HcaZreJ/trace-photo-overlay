@@ -10,13 +10,15 @@
 | 渲染 | `src/render/` | 要 canvas，不碰界面 DOM，颜色与线宽从参数收 |
 | 照片 | `src/photo/` | 要 File / Worker，不碰界面 DOM |
 | 界面 | `src/ui/` | 唯一碰 DOM 的一层 |
-| 装配 | `src/main.mjs` | 事件接线与首屏初始化，唯一从控件读值再传给下层的地方 |
+| 装配 | `src/main.mjs` | 事件接线、首屏初始化、把各模块的 hooks 槽位填上 |
 
 每个模块 50–200 行，粒度按「一个 sub-agent 一个 context window 能完整读懂并改对一个文件」定。`index.html` 只有 HTML 结构、`<link>` 与一个 `<script type="module">`。
 
 **纯函数只有一份实现。** 几何、指标、解析、打包、颜色互转写在 `src/core/` 与 `src/parse/`，`node --test` 测它，浏览器 `import` 同一份。
 
-**下层不认识界面。** 渲染层与照片层需要界面配合时由 `main.mjs` 注入回调，不自己去调 `showBusy` 或 `renderGrid`。照片入格走 `photoHooks` 的 `onProgress` / `onFilled` / `onSettled`：HEIC 解码只负责把提示语交出去，显示在哪由注入方决定。
+**下层不认识界面。** 渲染层与照片层需要界面配合时由上层注入回调，不自己去调 `showBusy` 或 `renderGrid`。照片入格走 `photoHooks` 的 `onProgress` / `onFilled` / `onSettled`：HEIC 解码只负责把提示语交出去，显示在哪由注入方决定。
+
+**环用分层消，消不掉才用 hooks 槽位。** 两个模块互相需要时，先看能不能把共享的东西下沉到更低的层——`compositeState` 同时是 modal 大图与 9 格导出的入参口，下沉到 `ui/preview.mjs` 就消掉了 `preview ↔ export-bar` 的环。分层解不了才留槽位：被依赖方 `export const xxxHooks = { fn: null }`，依赖方在模块顶层填上。现有两处是 `color-picker/commit.mjs` 的 `commitHooks.updateInputs` 与 `ui/photo-grid.mjs` 的 `gridHooks.photoHooks`（后者不能靠下沉解决，因为把 `photoHooks` 下沉会推翻上一条原则）。槽位默认值取 `null` 而不是空函数：没填时当场抛错，比静默半死好查。
 
 **可变状态挂在对象上。** `src/ui/state.mjs` 导出一个 `state` 对象。ES module 的具名导入是只读绑定，`cropMode = 'keep'` 这类整体赋值会抛 `Assignment to constant variable`；改 `state.cropMode` 是改对象属性，不受限制。尺寸常量跟着用它的模块走（`CELL_MAX` 在 `photo/load.mjs`、`CUSTOM_FULL_SIZE` 在 `render/track-overlay.mjs`），不堆进 `state`。
 
@@ -26,7 +28,7 @@
 
 `src/core/` 与 `src/parse/` 是纯函数，不碰 DOM、不碰 canvas、不读全局状态，参数进结果出 —— 这条边界让它们能在 Node 里无环境依赖地跑测试。例外是 `src/parse/xml.mjs`：GPX / KML / TCX 要 `DOMParser`，它只在浏览器用，不为它写 Node 测试。
 
-`src/render/` 与 `src/photo/` 用浏览器 API（canvas、File、Worker、`document.fonts`）但不碰界面 DOM，`grep getElementById` 在这两个目录下应无输出。要读控件的值就由 `main.mjs` 读好传进来：`repaintOverlay()` / `repaintThumb()` 是唯一从 `#trackColor` / `#trackWidth` 取值的地方。
+`src/render/` 与 `src/photo/` 用浏览器 API（canvas、File、Worker、`document.fonts`）但不碰界面 DOM，`grep getElementById` 在这两个目录下应无输出。要读控件的值就由 `ui` 层读好传进来：`ui/track-panel.mjs` 的 `repaintOverlay()` / `repaintThumb()` 是唯一从 `#trackColor` / `#trackWidth` 取值的地方。
 
 `src/photo/heic-worker.js` 是 classic script，扩展名用 `.js` 且不写 `import` / `export` —— `importScripts` 只存在于 classic worker，而 heic2any 是 UMD 库没有 ESM 版。它里面的库路径相对 worker 脚本自身解析（`../../vendor/`），主线程注入那条相对页面解析（`./vendor/`），两个基准不同。
 

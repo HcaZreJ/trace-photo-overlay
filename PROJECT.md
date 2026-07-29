@@ -26,29 +26,40 @@
 
 ## 核心数据结构
 
-`index.html` 内联脚本的全局状态，没有状态管理库：
+`src/ui/state.mjs` 导出的 `state` 对象，没有状态管理库。挂在对象上而不是逐个具名导出，因为 ES module 的具名导入是只读绑定，跨模块整体赋值会抛 `Assignment to constant variable`：
 
-| 变量 | 形状 | 含义 |
+| 字段 | 形状 | 含义 |
 |---|---|---|
-| `images` | 长度 9 的数组，元素为 JPEG dataURL 字符串或 `null` | 九宫格照片（已缩放到 `CELL_MAX`），下标 0–8 对应第 1–9 格 |
-| `trackFiles` | 数组，元素为 `{name, format, points}` | 已导入的轨迹文件，按数组顺序首尾拼接 |
-| `trackPoints` | 轨迹点数组，或 `null` | 所有段合并后的轨迹点 |
-| `overlayCells` | 长度 9 的数组，元素为 canvas 或 `null` | 9 个轨迹叠层切片 |
-| `trackOpacity` | 0–1 | 轨迹叠层透明度。颜色与线宽不进全局状态，直接从 `#trackColor` / `#trackWidth` 读 |
-| `cropMode` | `'crop'` \| `'keep'` | 导出方式。`crop` 每张居中裁成正方形；`keep` 按原图尺寸导出完整照片，不加黑边 |
-| `textOverlay` | `{enabled, cell, title, date, font, hpos, align, textColor, strokeColor, opacity, metrics}` | 文字叠加配置。`cell` 是 0–8 的格号；`metrics` 是 5 个 `{show, value}` |
+| `state.images` | 长度 9 的数组，元素为 JPEG dataURL 字符串或 `null` | 九宫格照片（已缩放到 `CELL_MAX`），下标 0–8 对应第 1–9 格 |
+| `state.trackFiles` | 数组，元素为 `{name, format, points}` | 已导入的轨迹文件，按数组顺序首尾拼接 |
+| `state.trackPoints` | 轨迹点数组，或 `null` | 所有段合并后的轨迹点 |
+| `state.overlayCells` | 长度 9 的数组，元素为 canvas 或 `null` | 9 个轨迹叠层切片 |
+| `state.trackOpacity` | 0–1 | 轨迹叠层透明度。颜色与线宽不进状态对象，由 `ui/track-panel.mjs` 的 `repaintOverlay()` / `repaintThumb()` 从 `#trackColor` / `#trackWidth` 现读现传给渲染层 |
+| `state.cropMode` | `'crop'` \| `'keep'` | 导出方式。`crop` 每张居中裁成正方形；`keep` 按原图尺寸导出完整照片，不加黑边 |
+| `state.textOverlay` | `{enabled, cell, title, date, font, hpos, align, textColor, strokeColor, opacity, metrics}` | 文字叠加配置。`cell` 是 0–8 的格号；`metrics` 是 5 个 `{show, value}` |
+| `state.imageCache` | `Map` | dataURL → 已解码的 `Image`，避免预览重画时反复解码 |
+
+尺寸常量不进 `state`，跟着用它的模块走：`CELL_MAX` 在 `photo/load.mjs`，`CUSTOM_CELL_SIZE` / `CUSTOM_FULL_SIZE` 在 `render/track-overlay.mjs`。
 
 轨迹点的元素形状：`{lng, lat, ele?, time?}`。`ele` / `time` 可能缺失（只有坐标的规划路线文件），指标计算按缺失降级。
 
 ## 模块地图
 
-| 文件 | 职责 |
+按层分模块，依赖单向向下。逐文件行数见 `TECHSTACK.md` 的目录结构。
+
+| 位置 | 职责 |
 |---|---|
-| `index.html` | 全部 UI：内联 CSS（`<style>`）、HTML 结构、内联脚本（DOM 事件、canvas 合成、HEIC 解码调度、ZIP 下载）。同时持有 `core.mjs` / `fit.mjs` 全部纯函数的同算法副本 |
-| `core.mjs` | 纯逻辑：Web Mercator 投影、Haversine 距离、运动时长 / 均速 / 配速 / 爬升、Catmull-Rom 平滑、轨迹投影到正方形画布、GeoJSON 与纯文本坐标提取、文字块水平布局、STORE 模式 ZIP 打包、颜色空间互转（HEX / RGB / HSL / HSV，供取色器使用） |
-| `fit.mjs` | 最小 FIT 二进制解析器，只读 record 消息（global msg 20）的经纬度、海拔、时间戳 |
-| `core.test.mjs` / `fit.test.mjs` | 上述两个模块的 Node 原生测试 |
-| `tests/` | 对 `index.html` 的静态断言（`visible` / `hidden`）、`core.mjs` 颜色函数的测试、`layout.test.mjs` 的真实几何断言 |
-| `heic2any.min.js` | vendored 第三方库，HEIC/HEIF 解码 |
+| `index.html` | 只有 HTML 结构、七个 `<link>`、一个 `<script type="module">` |
+| `styles/` | 按主题分七个文件，`<link>` 的先后即级联顺序。`tokens.css` 是设计 token 的单一来源 |
+| `src/core/` | 零浏览器 API 的纯函数：Web Mercator 投影与 Catmull-Rom 平滑、Haversine 距离与运动指标、颜色空间互转、STORE 模式 ZIP 打包、文字块水平布局。Node 直接 import 单测，浏览器 import 同一份 |
+| `src/parse/` | 一格式一模块：GPX / TCX / KML（要 `DOMParser`，只在浏览器用）、FIT 二进制、GeoJSON、CSV，加一个按扩展名分派的入口 |
+| `src/render/` | canvas 绘制：轨迹叠层全图与切格、缩略图、文字卡、单格高清合成。要 canvas 但不碰界面 DOM，颜色与线宽从参数收 |
+| `src/photo/` | 照片入格与缩放、HEIC / 实况照片的三级降级解码调度、Worker 池。`heic-worker.js` 是 classic script |
+| `src/ui/` | 唯一碰 DOM 的一层：状态对象、DOM 小工具、busy 提示、控件联动、预览与 modal、九宫格、轨迹面板、导出条，取色器另占一个子目录再分六层 |
+| `src/main.mjs` | 装配层：事件接线、首屏初始化、把各模块的 hooks 槽位填上 |
+| `vendor/` | vendored 第三方库（heic2any，HEIC/HEIF 解码） |
+| `assets/fonts/` | canvas 绘字用的三个 woff2 |
+| `core.test.mjs` / `fit.test.mjs` | `src/core/` 与 `src/parse/` 纯函数的 Node 原生测试 |
+| `tests/` | 静态断言（`visible` / `hidden`）、`layout.test.mjs` 的真实几何断言、`smoke.test.mjs` 的端到端行为验收，浏览器相关的两份共用 `helpers/browser.mjs` |
 | `sample-ride.gpx` / `sample-route.gpx` | 手动测试用的示例轨迹 |
 | `assets/demo.png` | README 演示图 |

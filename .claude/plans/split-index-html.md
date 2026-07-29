@@ -540,7 +540,9 @@ T2 至 T9 依次改动 `src/main.mjs` 或 `index.html`,按同文件串行。T0 �
 
 ## Status
 
-In Progress。分支 `worktree-split-index-html`。
+Completed（2026-07-29）。分支 `worktree-split-index-html`。
+
+验收：`index.html` 1970 → 219 行；32 个源模块全部 ≤147 行；仓库内无任何算法存两份；231 个测试全绿（61 纯函数 + 154 静态断言 + 16 真实浏览器）；六份文档改为多文件 ES module 的当前事实。一项未做，见下表最后一行。
 
 | 单元 | 状态 | 结果 |
 |---|---|---|
@@ -553,12 +555,12 @@ In Progress。分支 `worktree-split-index-html`。
 | T6 parse 层拆分 | 完成 | 五个模块，`fit.mjs` 走 `git mv` 零增删 |
 | T7 render 层 | 完成 | 四个模块共 157 行；`rebuildOverlay` / `renderTrackThumb` 改为收 color / width 参数，`main.mjs` 留 `repaintOverlay()` / `repaintThumb()` 两个取值口集中读 DOM；`src/render/` 零 DOM 引用 |
 | T8 photo 层 + Worker 外置 | 完成 | `decode` 105 · `load` 37 · `heic-worker.js` 22；Worker 由独立 classic script 同源创建，blob URL 那套删除；`heic2any` 移入 `vendor/`；`file://` 降级分支删除；界面调用改 `onProgress` / `onFilled` / `onSettled` 回调注入 |
-| T9a ui 基础层（state · dom · busy · controls） | 进行中 | |
-| T9b ui 面板层（photo-grid · preview · export-bar） | 待开始 | |
-| T9c ui 面板层（track-panel · text-panel） | 待开始 | |
-| T9d 取色器四拆 | 待开始 | |
-| T10 测试重组 | 待开始 | |
-| T11 文档更新 | 待开始 | |
+| T9a ui 基础层（state · dom · busy · controls） | 完成 | 四个模块共 80 行；可变状态改挂 `state` 对象（ES module 具名导入是只读绑定，整体赋值会抛 `Assignment to constant variable`）；尺寸常量跟着用它的模块走，不堆进 state |
+| T9d 取色器拆分 | 完成 | 六个模块（19 / 51 / 45 / 126 / 147 / 78 行），拓扑序 `state < canvas < commit < inputs < popup < index`，机器验证无环；431 行仅四处偏离原文，全是注入改造；浏览器实测色相拖动恰好派发一次 `input` 事件、三模式回写、localStorage、两条关闭路径 |
+| T9b+c ui 面板层（preview · photo-grid · track-panel · export-bar） | 完成 | 四个模块（59 / 46 / 88 / 41 行）；`compositeState` 下沉到 `preview.mjs` 消掉 `preview ↔ export-bar` 的环（它是 modal 大图与 9 格导出的共享入参口）；`photo-grid.mjs` 留 `gridHooks.photoHooks` 槽位（这个环不能下沉，否则推翻「回调由装配层注入」）；`main.mjs` 327 → 132 行 |
+| T10 测试取材调整 | 完成 | 三处取材改为显式来源并加自检哨兵；`wave3` 的 busy 断言拆成 `progressCall` / `progressMount` 两个匹配器 |
+| T10' 测试文件按被测对象改名 | 未做 | `wave1` / `wave2` / `wave3` 这些开发批次编号对读者零信息量，改名为 `contract-css` / `contract-html` / `contract-js` 之类更好，但纯属组织性改动、不影响任何断言，收益低于它带来的 diff 噪音。记为后续 |
+| T11 文档更新 | 完成 | 六份文档（含 README）改为按层分模块的当前事实，`file://`、双击、单文件、手抄副本这些前提全部清除 |
 
 ### 计划外的产出
 

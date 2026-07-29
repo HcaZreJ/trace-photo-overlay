@@ -24,26 +24,77 @@
 
 ## 目录结构
 
-扁平，无子目录（仅 `assets/`）：
+32 个源模块，每个 ≤147 行。括号内是行数。
 
 ```
-index.html               单文件应用（CSS + HTML + JS）
-core.mjs                 纯逻辑模块
-fit.mjs                  FIT 解析器
-core.test.mjs            core.mjs 的测试
-fit.test.mjs             fit.mjs 的测试
-heic2any.min.js          vendored HEIC 解码库
-sample-ride.gpx          示例轨迹（多段）
-sample-route.gpx         示例轨迹（单段）
-assets/demo.png          README 演示图
-tests/visible/*.test.mjs 对 index.html 的静态断言 + core.mjs 纯函数（代表性用例）
-tests/hidden/*.test.mjs  对 index.html 的静态断言 + core.mjs 纯函数（全量）
-tests/layout.test.mjs    渲染 index.html 后量真实几何（换行与溢出）
+index.html  219            HTML 结构 + 七个 <link> + 一个 <script type="module">
+
+styles/                    link 的先后即级联顺序
+  fonts.css        22      三条 @font-face，src 指向 assets/fonts/
+  tokens.css       14      :root 设计 token，设计系统的单一来源
+  base.css          9      reset · body · a · focus-visible
+  layout.css       35      header · workspace · stage · controls · section
+  controls.css     55      field-row 栅格 · val · dropzone · track-body · 色板
+  color-picker.css 39      取色器弹层
+  components.css  125      按钮 · seg · 九宫格 · 文字卡 · 导出条 · modal · 元信息层
+
+src/
+  main.mjs        132      装配：事件接线 · init · 填 hooks 槽位
+  core/                    零浏览器 API，Node 直接 import 单测
+    geo.mjs        67      Web Mercator · Catmull-Rom 平滑 · 投影到方形画布
+    metrics.mjs    75      距离 · 时长 · 均速 · 配速 · 爬升 · 格式化
+    color.mjs     143      HEX / RGB / HSL / HSV 互转
+    zip.mjs       100      CRC32 · STORE 模式 ZIP 打包
+    text-layout.mjs 22     文字块水平布局
+  parse/
+    index.mjs      31      按扩展名分派
+    xml.mjs        61      GPX · TCX · KML（要 DOMParser，只在浏览器用）
+    fit.mjs        70      FIT 二进制，只读 record（global msg 20）
+    geojson.mjs    27      递归 walk，坐标第三个分量存为 ele
+    csv.mjs        22      纯文本按 |值|>90 判经纬序
+  render/                  要 canvas，不碰界面 DOM
+    track-overlay.mjs 30   2400px 全图绘制后切九格
+    track-thumb.mjs   25   160px 缩略图 + 三分辅助线
+    text-card.mjs     65   字体就绪等待 + 文字卡双轴自适应缩放
+    composite.mjs     37   单格高清合成（modal 大图与导出共用）
+  photo/                   要 File / Worker，不碰界面 DOM
+    decode.mjs    105      三级降级调度（原生 → Worker 池 → 主线程）+ 动态照片抽帧
+    heic-worker.js 22      classic script，importScripts 装 heic2any
+    load.mjs       37      缩到 CELL_MAX · 入格 · 批量填空
+  ui/                      唯一碰 DOM 的一层
+    state.mjs      23      state 对象 + 界面常量
+    dom.mjs        12      $ · debounce · escHtml · bindDrop
+    busy.mjs       22      showBusy / hideBusy，挂载点 photo / track / export
+    controls.mjs   23      slider↔数值框联动 · 色块灰字 · 色板选中态
+    preview.mjs    59      左侧预览 · modal · compositeState（三个面板的共同下层）
+    photo-grid.mjs 46      九宫格渲染 + 拖拽交换（gridHooks 槽位）
+    track-panel.mjs 88     轨迹导入 · 文件列表 · 指标回填 · repaintOverlay/Thumb
+    export-bar.mjs 41      裁切模式 · 导出 ZIP
+    color-picker/          拓扑序 state < canvas < commit < inputs < popup < index
+      state.mjs    19      单例状态 + SV/HUE 尺寸
+      canvas.mjs   51      饱和明度面板 · 色相条 · 游标
+      commit.mjs   45      applyState · syncFromRgb · syncFromHsv（commitHooks 槽位）
+      inputs.mjs  126      HEX/RGB/HSL 三模式输入区
+      popup.mjs   147      建 DOM 与全部交互 · 视口边界翻转定位
+      index.mjs    78      openPicker · closePicker · initColorPickers · window.__cp*
+
+assets/fonts/              Inter.woff2 · Nunito.woff2 · Oswald.woff2
+assets/demo.png            README 演示图
+vendor/heic2any.min.js     vendored HEIC/HEIF 解码库
+sample-ride.gpx            示例轨迹（多段）
+sample-route.gpx           示例轨迹（单段）
+
+core.test.mjs              src/core 与 src/parse 的纯函数测试
+fit.test.mjs               src/parse/fit.mjs 的测试
+tests/
+  helpers/browser.mjs 103  静态服务器 · Chrome 探测 · renderWithProbe
+  smoke.test.mjs      261  端到端行为验收（真实浏览器走完整链路）
+  layout.test.mjs     149  几何断言（真实浏览器量 bounding box）
+  visible/*.test.mjs       静态断言，代表性用例
+  hidden/*.test.mjs        静态断言，全量
 ```
 
-`tests/visible` 与 `tests/hidden` 把 `index.html` 当文本读，断言 CSS token、字号白名单、颜色语义、DOM id 台账、UI 文案逐字一致这类静态事实。
-
-`tests/layout.test.mjs` 用 headless Chrome 真实渲染，读每个控件的 `getBoundingClientRect()`：断言声明为单行的容器只占一行、右栏控件不越过父容器右内边界。换行与溢出在文本层面完全不可见，静态断言全绿与布局对错零相关，这一份是唯一能守住布局纪律的工具。本机找不到 Chrome / Chromium / Edge 时整组跳过。
+各套测试守什么、三处取材如何自检、以及两条 headless 环境限制，见 `DEVFLOW.md`。
 
 ## 浏览器 API 依赖
 
