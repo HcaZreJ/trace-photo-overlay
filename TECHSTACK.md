@@ -3,23 +3,24 @@
 ## 语言与运行时
 
 - **JavaScript，无 TypeScript、无 JSDoc 类型标注。**
-- **浏览器运行时**：`index.html` 的逻辑全部在一个经典 `<script>` 标签里（无 `type="module"`），函数与变量在全局作用域。因此 `file://` 直接打开也能跑，不受 ES module 的 CORS 限制。
-- **Node 运行时**：`core.mjs` / `fit.mjs` 用 ES module 语法具名导出，靠 `.mjs` 扩展名被 Node 识别为 ESM。仓库没有 `package.json`。测试实测环境 Node v22.22.1。
+- **浏览器运行时**：原生 ES module。`index.html` 只有一个 `<script type="module" src="src/main.mjs">`，模块之间用 `import` 声明依赖，没有全局作用域共享。需要经 http/https 打开（`import` 与 `@font-face` 的外部字体都按同源策略检查）。GitHub Pages 对 `.mjs` 返回 `content-type: text/javascript; charset=utf-8`，浏览器据此执行 module，无需任何服务器配置。
+- **Node 运行时**：`src/core/` 与 `src/parse/` 的模块靠 `.mjs` 扩展名被 Node 识别为 ESM，浏览器与测试共用同一份。仓库没有 `package.json`。测试实测环境 Node v22.22.1。
+- **例外**：`src/photo/heic-worker.js` 是 classic script（`.js`，无 `import`/`export`）——`importScripts` 只存在于 classic worker，heic2any 没有 ESM 版。
 
 ## 依赖
 
 - **没有包管理器、没有 `package.json`、没有 `node_modules`。**
-- **唯一 vendored 第三方库**：`heic2any.min.js`（约 1.3 MB，单行压缩），HEIC/HEIF 解码。以本地相对路径的 `<script src>` 或 Worker 里的 `importScripts` 加载，不走 CDN。
-- **字体**：Inter、Oswald、Nunito 三款以 base64 `data:font/woff2` 内联在 `index.html` 的 `<style>` 里（第 9–11 行，每行几万字符 —— 用 Read 工具读 CSS 时跳过这三行）。供 canvas 绘制文字用。
+- **唯一 vendored 第三方库**：`vendor/heic2any.min.js`（1 351 840 字节，单行压缩），HEIC/HEIF 解码。主线程注入 `<script src="./vendor/heic2any.min.js">`（相对页面解析），Worker 里 `importScripts('../../vendor/heic2any.min.js')`（相对 worker 脚本自身解析）。两个基准不同，都不走 CDN。
+- **字体**：`assets/fonts/` 下三个 woff2 —— `Inter.woff2` 48 432 字节、`Nunito.woff2` 39 152、`Oswald.woff2` 21 412，共约 109 KB。由 `styles/fonts.css` 的三条 `@font-face` 以相对路径引用，`font-weight:100 900` 可变字重。供 canvas 绘制文字用。
 - **测试依赖**：只用 Node 内建 `node:test`、`node:assert/strict`、`node:child_process`、`node:fs`、`node:os`、`node:path`。没有 Jest / Vitest / Mocha，没有 mock 框架。
 
 ## 构建
 
-**没有构建步骤**，没有 bundler、transpiler、lint 配置、type check 配置。`index.html` 本身就是交付物。
+**没有构建步骤**，没有 bundler、transpiler、lint 配置、type check 配置。仓库里的文件就是交付物，GitHub Pages 直接托管 `main` 根目录。
 
 ## 外部服务
 
-无后端、无数据库、无 API 调用、无第三方 SDK、无环境变量。代码里没有 `fetch` / `XMLHttpRequest` / `WebSocket`；唯一的资源加载是同源本地文件 `./heic2any.min.js`。
+无后端、无数据库、无 API 调用、无第三方 SDK、无环境变量。业务代码里没有对外的 `fetch` / `XMLHttpRequest` / `WebSocket`；全部资源加载都是同源本地文件——`styles/` 下六个 CSS、`assets/fonts/` 下三个 woff2、`src/` 下的模块、`vendor/heic2any.min.js`。
 
 ## 目录结构
 
@@ -52,16 +53,16 @@ tests/layout.test.mjs    渲染 index.html 后量真实几何（换行与溢出�
 | `OffscreenCanvas` | Worker 内给 heic2any 的 `document.createElement('canvas')` 打垫片 |
 | `File` / `FileReader` / `Blob` | 读照片与轨迹文件，构造 JPEG / ZIP |
 | `createImageBitmap` | 探测并利用 Safari / iOS 的原生 HEIC 解码，跳过 heic2any |
-| Web Worker | HEIC 解码多核并行。`location.protocol === 'file:'` 时禁用（跨源 `importScripts` 被拦），自动回退主线程 |
+| Web Worker | HEIC 解码多核并行。`src/photo/heic-worker.js` 由同源 URL 创建（classic worker），失败时静默回退主线程解码 |
 | `DOMParser` | 解析 GPX / KML / TCX 的 XML |
 | Drag and Drop API | 轨迹与照片拖入、九宫格内拖动交换 |
-| `document.fonts.load` | 确保内联字体在 canvas 绘字前就绪 |
-| `URL.createObjectURL` / `revokeObjectURL` | ZIP 下载链接、Worker 脚本 Blob |
+| `document.fonts.load` | 确保 `assets/fonts/` 的 woff2 在 canvas 绘字前就绪 |
+| `URL.createObjectURL` / `revokeObjectURL` | ZIP 下载链接（Worker 由同源脚本 URL 创建，不再走 Blob） |
 | `canvas.toBlob` / `toDataURL` | JPEG 编码 |
 
 ## CSS token
 
-`:root` 定义在 `index.html` 的 `<style>` 开头。深色是唯一主题（`color-scheme:dark`），无主题切换。
+`:root` 定义在 `styles/tokens.css`，它是设计系统的单一来源。深色是唯一主题（`color-scheme:dark`），无主题切换。
 
 | Token | 值 |
 |---|---|
