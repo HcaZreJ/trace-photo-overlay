@@ -2,8 +2,8 @@
 //
 // tests/visible 与 tests/hidden 把源码当文本读，layout 只量几何——三者都测不到
 // 「应用还跑不跑」。模块拆分期间这一份是唯一能守住行为不变的验收工具：
-// 它同时覆盖 module 加载、core.mjs 的 import、DOMParser 解析 GPX、指标计算、canvas 绘制、
-// 以及这些结果最终写回 DOM 的整条链路。
+// 它同时覆盖 module 加载、src/ 下纯函数模块的 import、DOMParser 解析 GPX、指标计算、
+// canvas 绘制、以及这些结果最终写回 DOM 的整条链路。
 //
 // 找不到 Chrome 时整组跳过——仓库没有 CI，测试只在本地跑。
 import { test, before } from 'node:test';
@@ -20,7 +20,13 @@ const DRIVER = `
   try {
     // 纯函数模块在浏览器里可 import 且算得对——拆分后这条最先断
     out.stage = 'import-core';
-    const core = await import('./core.mjs');
+    const CORE_MODULES = [
+      './src/core/metrics.mjs', './src/core/geo.mjs',
+      './src/core/color.mjs', './src/core/zip.mjs',
+    ];
+    const core = {};
+    for (const spec of CORE_MODULES) Object.assign(core, await import(spec));
+    out.coreModules = CORE_MODULES;
     out.distance1Deg = core.trackDistanceKm([{ lng: 0, lat: 0 }, { lng: 0, lat: 1 }]);
     out.coreExports = ['trackDistanceKm', 'projectTrack', 'parseHex', 'buildStoreZip']
       .filter(k => typeof core[k] === 'function');
@@ -80,11 +86,16 @@ test('smoke_页面加载与整条导入链路没有抛错', { skip: !CHROME && '
   assert.equal(r.stage, 'done', `驱动脚本没跑到终点，停在 ${r.stage}`);
 });
 
-test('smoke_core.mjs 在浏览器里 import 得到且算得对', { skip: !CHROME && '本机找不到 Chrome' }, () => {
+test('smoke_src 下纯函数模块在浏览器里 import 得到且算得对', { skip: !CHROME && '本机找不到 Chrome' }, () => {
+  assert.deepEqual(
+    r.coreModules,
+    ['./src/core/metrics.mjs', './src/core/geo.mjs', './src/core/color.mjs', './src/core/zip.mjs'],
+    `探针没按预期加载纯函数模块，实际：${JSON.stringify(r.coreModules)}`,
+  );
   assert.deepEqual(
     r.coreExports,
     ['trackDistanceKm', 'projectTrack', 'parseHex', 'buildStoreZip'],
-    `core.mjs 的导出在浏览器里没全拿到，实际：${JSON.stringify(r.coreExports)}`,
+    `metrics/geo/color/zip 的导出在浏览器里没全拿到，实际：${JSON.stringify(r.coreExports)}`,
   );
   // 赤道上跨 1 度纬度约 111.19 km
   assert.ok(

@@ -1,19 +1,18 @@
 /* ============================================================
  * 轨迹照片九宫格 — 界面与浏览器侧逻辑（纯前端，无后端，无埋点，无水印）
- * 几何 / 指标 / 轨迹解析 / ZIP 打包 / 颜色互转的纯函数从 core.mjs 与 fit.mjs 导入，
+ * 几何 / 指标 / 轨迹解析 / ZIP 打包 / 颜色互转的纯函数从 src/core 与 src/parse 导入，
  * 浏览器与 Node 测试共用同一份实现。
  * ============================================================ */
 
+import { projectTrack } from "./core/geo.mjs";
 import {
-  mercatorX, mercatorY, smoothTrack, projectTrack,
   trackDistanceKm, trackDurationSec, avgSpeedKmh, paceSecPerKm, elevationGainM,
   formatDuration, formatPace,
-  extractGeoJSONCoords, extractTextCoords,
-  layoutTextBlockX,
-  crc32, buildStoreZip,
-  parseHex, formatHex, rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb,
-} from "../core.mjs";
-import { parseFIT } from "../fit.mjs";
+} from "./core/metrics.mjs";
+import { layoutTextBlockX } from "./core/text-layout.mjs";
+import { buildStoreZip } from "./core/zip.mjs";
+import { parseHex, formatHex, rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb } from "./core/color.mjs";
+import { parseTrackFile } from "./parse/index.mjs";
 
 // ==================== 常量与状态 ====================
 const CELL_MAX = 1600;            // 单张照片缩放后最大边
@@ -144,90 +143,6 @@ async function autoConvertPhoto(file){
     const f=await extractMotionPhoto(file); if(f) return f;
   }
   return file;
-}
-
-// ==================== 轨迹解析 ====================
-async function parseTrackFile(file){
-  const name=file.name.toLowerCase();
-  if(name.endsWith('.fit')){
-    const pts=parseFIT(new Uint8Array(await file.arrayBuffer()));
-    return pts.length>1 ? {points:pts,format:'FIT'} : null;
-  }
-  const text=await file.text();
-  if(name.endsWith('.geojson')||name.endsWith('.json')){
-    try{ const c=extractGeoJSONCoords(JSON.parse(text)); if(c.length>1) return {points:c,format:'GeoJSON'}; }catch(_){}
-  }
-  if(/\.(gpx|kml|tcx|xml)$/.test(name)){
-    try{
-      const xml=new DOMParser().parseFromString(text,'text/xml');
-      if(!xml.querySelector('parsererror')){
-        const k=extractKMLCoords(xml); if(k.length>1) return {points:k,format:'KML'};
-        const c=extractTCXCoords(xml);  if(c.length>1) return {points:c,format:'TCX'};
-        const g=extractGPXCoords(xml);  if(g.length>1) return {points:g,format:'GPX'};
-      }
-    }catch(_){}
-  }
-  const t=extractTextCoords(text); if(t.length>1) return {points:t,format:'CSV'};
-  return null;
-}
-function ptFromAttrEl(el){
-  const lat=parseFloat(el.getAttribute('lat')),lon=parseFloat(el.getAttribute('lon'));
-  if(isNaN(lat)||isNaN(lon)) return null;
-  const p={lng:lon,lat};
-  const e=el.querySelector('ele'); if(e){ const v=parseFloat(e.textContent); if(!isNaN(v)) p.ele=v; }
-  const t=el.querySelector('time'); if(t){ const ms=Date.parse(t.textContent.trim()); if(!isNaN(ms)) p.time=ms; }
-  return p;
-}
-function extractGPXCoords(xml){
-  const pts=[];
-  xml.querySelectorAll('trkpt').forEach(el=>{ const p=ptFromAttrEl(el); if(p) pts.push(p); });
-  if(pts.length===0) xml.querySelectorAll('rtept').forEach(el=>{ const p=ptFromAttrEl(el); if(p) pts.push(p); });
-  return pts;
-}
-function extractTCXCoords(xml){
-  const pts=[];
-  xml.querySelectorAll('Trackpoint').forEach(tp=>{
-    const latEl=tp.querySelector('LatitudeDegrees'), lonEl=tp.querySelector('LongitudeDegrees');
-    if(!latEl||!lonEl) return;
-    const lat=parseFloat(latEl.textContent), lon=parseFloat(lonEl.textContent);
-    if(isNaN(lat)||isNaN(lon)) return;
-    const p={lng:lon,lat};
-    const a=tp.querySelector('AltitudeMeters'); if(a){ const v=parseFloat(a.textContent); if(!isNaN(v)) p.ele=v; }
-    const t=tp.querySelector('Time'); if(t){ const ms=Date.parse(t.textContent.trim()); if(!isNaN(ms)) p.time=ms; }
-    pts.push(p);
-  });
-  return pts;
-}
-function extractKMLCoords(xml){
-  const track=[];
-  // 遍历全部 gx:Track / Track 段并首尾拼接（多段 KML 含多个 gx:Track，每段 when 各自索引）
-  xml.querySelectorAll('gx\\:Track, Track').forEach(trackEl=>{
-    const whens=[...trackEl.querySelectorAll('when')].map(w=>Date.parse(w.textContent.trim()));
-    [...trackEl.querySelectorAll('gx\\:coord, coord')].forEach((el,i)=>{
-      const p=el.textContent.trim().split(/\s+/);
-      const lng=parseFloat(p[0]),lat=parseFloat(p[1]),ele=parseFloat(p[2]);
-      if(!isNaN(lng)&&!isNaN(lat)){
-        const pt={lng,lat}; if(!isNaN(ele)) pt.ele=ele;
-        if(whens[i]!=null&&!isNaN(whens[i])) pt.time=whens[i];
-        track.push(pt);
-      }
-    });
-  });
-  if(track.length) return track;
-  const line=[];
-  xml.querySelectorAll('LineString coordinates, Polygon coordinates').forEach(el=>{
-    el.textContent.trim().split(/\s+/).forEach(chunk=>{
-      const p=chunk.split(','); const lng=parseFloat(p[0]),lat=parseFloat(p[1]),ele=parseFloat(p[2]);
-      if(!isNaN(lng)&&!isNaN(lat)){ const pt={lng,lat}; if(!isNaN(ele)) pt.ele=ele; line.push(pt); }
-    });
-  });
-  if(line.length) return line;
-  const pt=[];
-  xml.querySelectorAll('Placemark Point coordinates').forEach(el=>{
-    const p=el.textContent.trim().split(','); const lng=parseFloat(p[0]),lat=parseFloat(p[1]);
-    if(!isNaN(lng)&&!isNaN(lat)) pt.push({lng,lat});
-  });
-  return pt;
 }
 
 // ==================== 轨迹渲染与切片 ====================

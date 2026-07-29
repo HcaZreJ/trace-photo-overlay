@@ -4,12 +4,15 @@ import { execSync } from 'node:child_process';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mercatorX, mercatorY, smoothTrack, projectTrack } from './src/core/geo.mjs';
 import {
-  mercatorX, mercatorY, smoothTrack, projectTrack,
-  extractGeoJSONCoords, extractTextCoords, crc32, buildStoreZip, trackDistanceKm,
-  trackDurationSec, avgSpeedKmh, paceSecPerKm, elevationGainM, formatDuration, formatPace,
-  layoutTextBlockX,
-} from './core.mjs';
+  trackDistanceKm, trackDurationSec, avgSpeedKmh, paceSecPerKm, elevationGainM,
+  formatDuration, formatPace,
+} from './src/core/metrics.mjs';
+import { layoutTextBlockX } from './src/core/text-layout.mjs';
+import { crc32, buildStoreZip } from './src/core/zip.mjs';
+import { extractGeoJSONCoords } from './src/parse/geojson.mjs';
+import { extractTextCoords } from './src/parse/csv.mjs';
 
 // ==================== 运动指标 ====================
 test('trackDurationSec(运动时长): 扣除停顿段', () => {
