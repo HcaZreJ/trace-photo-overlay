@@ -19,17 +19,33 @@
 
 ## 开发
 
-单页 vanilla JS，无构建步骤，用浏览器直接打开 `index.html` 即可运行。三个源文件：
+单页 vanilla JS + 原生 ES module，无构建步骤、无包管理器、无运行时的外部网络请求。起一个静态服务器就能跑：
 
-- `index.html` — 全部 UI 与交互逻辑，含 DOM 事件、canvas 合成、HEIC 解码调用
-- `core.mjs` — 纯逻辑模块：Web Mercator 投影、Haversine 距离、运动时长与爬升算法、Catmull-Rom 平滑、GeoJSON / CSV 坐标提取、文字块布局、STORE 模式 ZIP 打包
-- `fit.mjs` — 最小 FIT 二进制解析器，只读 record 消息（global msg 20）里的经纬度、海拔、时间戳
+```bash
+python3 -m http.server 8000   # 然后开 http://localhost:8000/
+```
 
-`core.mjs` 与 `fit.mjs` 可以在 Node 里独立测试：
+按层分模块，依赖单向向下：
+
+| 位置 | 内容 |
+|---|---|
+| `index.html` | HTML 结构、`<link>`、一个 `<script type="module">` |
+| `styles/` | 设计 token、基础样式、布局、控件、取色器、组件 |
+| `src/core/` | 纯函数：Web Mercator 投影、Haversine 距离、运动时长与爬升、Catmull-Rom 平滑、文字块布局、STORE 模式 ZIP 打包、颜色空间互转 |
+| `src/parse/` | 轨迹格式：GPX / KML / TCX（XML）、FIT（二进制）、GeoJSON、CSV |
+| `src/render/` | canvas 绘制：轨迹叠层与切格、缩略图、文字卡、高清合成 |
+| `src/photo/` | 照片入格与 HEIC / 实况照片解码（Web Worker 多核并行） |
+| `src/ui/` | 界面状态与各面板的 DOM 逻辑 |
+| `vendor/` | vendored 第三方库（heic2any） |
+| `assets/fonts/` | 内嵌 canvas 绘字用的 woff2 |
+
+`src/core/` 与 `src/parse/` 不碰 DOM，在 Node 里直接测：
 
 ```bash
 node --test core.test.mjs fit.test.mjs
 ```
+
+完整测试命令与各套测试守什么见 [DEVFLOW.md](./DEVFLOW.md)。
 
 ## License
 

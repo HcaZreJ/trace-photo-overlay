@@ -4,12 +4,15 @@ import { execSync } from 'node:child_process';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mercatorX, mercatorY, smoothTrack, projectTrack } from './src/core/geo.mjs';
 import {
-  mercatorX, mercatorY, smoothTrack, projectTrack,
-  extractGeoJSONCoords, extractTextCoords, crc32, buildStoreZip, trackDistanceKm,
-  trackDurationSec, avgSpeedKmh, paceSecPerKm, elevationGainM, formatDuration, formatPace,
-  layoutTextBlockX,
-} from './core.mjs';
+  trackDistanceKm, trackDurationSec, avgSpeedKmh, paceSecPerKm, elevationGainM,
+  formatDuration, formatPace,
+} from './src/core/metrics.mjs';
+import { layoutTextBlockX } from './src/core/text-layout.mjs';
+import { crc32, buildStoreZip } from './src/core/zip.mjs';
+import { extractGeoJSONCoords } from './src/parse/geojson.mjs';
+import { extractTextCoords } from './src/parse/csv.mjs';
 
 // ==================== 运动指标 ====================
 test('trackDurationSec(运动时长): 扣除停顿段', () => {
@@ -292,4 +295,133 @@ test('extractGeoJSONCoords: 现有写法不回退', () => {
   ] }).length, 2);
   // properties 里的 geometries 键不应被误读
   assert.equal(extractGeoJSONCoords({ type: 'Feature', properties: { geometries: [{ type: 'LineString', coordinates: [[9, 9], [9, 9]] }] }, geometry: { type: 'LineString', coordinates: [[1, 1], [2, 2]] } }).length, 2);
+});
+
+// ==================== GeoJSON 海拔（坐标第三个分量 → ele） ====================
+test('extractGeoJSONCoords: LineString 坐标含第三个数字 → 点带 ele 取该值', () => {
+  const g = { type: 'LineString', coordinates: [[1, 2, 30], [3, 4, 31.5], [5, 6, 128]] };
+  assert.deepEqual(extractGeoJSONCoords(g), [
+    { lng: 1, lat: 2, ele: 30 },
+    { lng: 3, lat: 4, ele: 31.5 },
+    { lng: 5, lat: 6, ele: 128 },
+  ]);
+});
+test('extractGeoJSONCoords: 同一条线内混合 → 带第三个数字的有 ele，其余只有 lng/lat', () => {
+  const g = { type: 'LineString', coordinates: [[1, 2, 30], [3, 4], [5, 6, 42]] };
+  assert.deepEqual(extractGeoJSONCoords(g), [
+    { lng: 1, lat: 2, ele: 30 },
+    { lng: 3, lat: 4 },
+    { lng: 5, lat: 6, ele: 42 },
+  ]);
+});
+test('extractGeoJSONCoords: 坐标第三项非 number → 不附加 ele', () => {
+  for (const third of ['30', null, undefined, true, {}, [30]]) {
+    const out = extractGeoJSONCoords({ type: 'LineString', coordinates: [[1, 2, third], [3, 4]] });
+    assert.deepEqual(out, [{ lng: 1, lat: 2 }, { lng: 3, lat: 4 }], `第三项 ${String(third)} 不应产生 ele 键`);
+  }
+});
+test('extractGeoJSONCoords: ele 保留 0 与负海拔（不被 truthy 判断吞掉）', () => {
+  const g = { type: 'LineString', coordinates: [[1, 2, 0], [3, 4, -12.5]] };
+  assert.deepEqual(extractGeoJSONCoords(g), [
+    { lng: 1, lat: 2, ele: 0 },
+    { lng: 3, lat: 4, ele: -12.5 },
+  ]);
+});
+test('extractGeoJSONCoords: 坐标含第四项（M 值）→ ele 仍取第三项', () => {
+  const g = { type: 'LineString', coordinates: [[1, 2, 30, 1700000000], [3, 4, 31, 1700000060]] };
+  assert.deepEqual(extractGeoJSONCoords(g), [
+    { lng: 1, lat: 2, ele: 30 },
+    { lng: 3, lat: 4, ele: 31 },
+  ]);
+});
+test('extractGeoJSONCoords: MultiLineString 逐段逐点保留 ele', () => {
+  const g = { type: 'MultiLineString', coordinates: [
+    [[1, 2, 10], [3, 4, 11]],
+    [[5, 6], [7, 8, 13]],
+  ] };
+  assert.deepEqual(extractGeoJSONCoords(g), [
+    { lng: 1, lat: 2, ele: 10 },
+    { lng: 3, lat: 4, ele: 11 },
+    { lng: 5, lat: 6 },
+    { lng: 7, lat: 8, ele: 13 },
+  ]);
+});
+test('extractGeoJSONCoords: FeatureCollection 递归后 ele 不丢', () => {
+  const g = { type: 'FeatureCollection', features: [
+    { type: 'Feature', geometry: { type: 'LineString', coordinates: [[10, 20, 5], [30, 40, 6]] } },
+    { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: [[[50, 60, 7]]] } },
+  ] };
+  assert.deepEqual(extractGeoJSONCoords(g), [
+    { lng: 10, lat: 20, ele: 5 },
+    { lng: 30, lat: 40, ele: 6 },
+    { lng: 50, lat: 60, ele: 7 },
+  ]);
+});
+test('extractGeoJSONCoords: GeometryCollection 递归后 ele 不丢', () => {
+  const gc = { type: 'GeometryCollection', geometries: [
+    { type: 'LineString', coordinates: [[1, 1, 101], [2, 2, 102]] },
+    { type: 'LineString', coordinates: [[3, 3], [4, 4, 104]] },
+  ] };
+  assert.deepEqual(extractGeoJSONCoords(gc), [
+    { lng: 1, lat: 1, ele: 101 },
+    { lng: 2, lat: 2, ele: 102 },
+    { lng: 3, lat: 3 },
+    { lng: 4, lat: 4, ele: 104 },
+  ]);
+});
+test('extractGeoJSONCoords: 四种容器混合嵌套 → 按文档顺序产出且 ele 逐点正确', () => {
+  const doc = { type: 'FeatureCollection', features: [
+    { type: 'Feature', geometry: { type: 'LineString', coordinates: [[1, 1, 100]] } },
+    { type: 'Feature', geometry: { type: 'GeometryCollection', geometries: [
+      { type: 'MultiLineString', coordinates: [[[2, 2, 200], [3, 3]]] },
+      { type: 'LineString', coordinates: [[4, 4, '400']] },
+    ] } },
+  ] };
+  assert.deepEqual(extractGeoJSONCoords(doc), [
+    { lng: 1, lat: 1, ele: 100 },
+    { lng: 2, lat: 2, ele: 200 },
+    { lng: 3, lat: 3 },
+    { lng: 4, lat: 4 },
+  ]);
+});
+test('extractGeoJSONCoords: null / 非对象输入 → 空数组', () => {
+  for (const bad of [null, undefined, 0, 42, '', 'LineString', true]) {
+    assert.deepEqual(extractGeoJSONCoords(bad), [], `输入 ${String(bad)} 应返回空数组`);
+  }
+});
+test('extractGeoJSONCoords: 无可识别几何 → 空数组', () => {
+  assert.deepEqual(extractGeoJSONCoords({}), []);
+  assert.deepEqual(extractGeoJSONCoords([]), []);
+  assert.deepEqual(extractGeoJSONCoords({ type: 'LineString' }), []);                       // 缺 coordinates
+  assert.deepEqual(extractGeoJSONCoords({ type: 'Point', coordinates: [1, 2, 30] }), []);    // 单点不是轨迹
+  assert.deepEqual(extractGeoJSONCoords({ type: 'Polygon', coordinates: [[[1, 2], [3, 4], [1, 2]]] }), []);
+  assert.deepEqual(extractGeoJSONCoords({ type: 'FeatureCollection', features: [] }), []);
+  assert.deepEqual(extractGeoJSONCoords({ type: 'GeometryCollection', geometries: [] }), []);
+});
+test('extractGeoJSONCoords: features 或 geometries 存在但不是数组 → 空数组，不抛错', () => {
+  // 畸形文件（features 被写成对象或字符串）不应让整个导入流程崩掉
+  for (const bad of ['x', 42, {}, true, { 0: 'a' }]) {
+    assert.deepEqual(extractGeoJSONCoords({ type: 'FeatureCollection', features: bad }), [],
+      `features 为 ${JSON.stringify(bad)} 时应返回空数组`);
+    assert.deepEqual(extractGeoJSONCoords({ type: 'GeometryCollection', geometries: bad }), [],
+      `geometries 为 ${JSON.stringify(bad)} 时应返回空数组`);
+  }
+});
+
+// ==================== projectTrack 返回形状 ====================
+test('projectTrack: 返回键恰为 points 与 fullSize', () => {
+  const pts = [{ lng: 100, lat: 30 }, { lng: 101, lat: 30.5 }, { lng: 102, lat: 30.2 }];
+  const res = projectTrack(pts, 1200);
+  assert.deepEqual(Object.keys(res).sort(), ['fullSize', 'points']);
+  assert.ok(Array.isArray(res.points), 'points 应为数组');
+  assert.equal(res.fullSize, 1200);
+});
+test('projectTrack: 每个投影点的 x/y 都是有限数值', () => {
+  const pts = [{ lng: 8.5, lat: 47.3 }, { lng: 8.6, lat: 47.4 }, { lng: 8.55, lat: 47.35 }, { lng: 8.7, lat: 47.2 }];
+  const { points } = projectTrack(pts, 800);
+  assert.ok(points.length > 0, '应产出投影点');
+  for (const p of points) {
+    assert.ok(Number.isFinite(p.x), `x 非有限数值: ${p.x}`);
+    assert.ok(Number.isFinite(p.y), `y 非有限数值: ${p.y}`);
+  }
 });

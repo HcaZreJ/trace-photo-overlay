@@ -2,15 +2,35 @@
 
 ## 架构原则
 
-**一个文件装完整个应用。** `index.html` 里 CSS、HTML、JS 三段并列，靠 `// ==================== 分区名 ====================` 注释分段。加功能就在对应分区里加，不拆文件、不引构建。
+**按层分模块，依赖单向向下。** 每层只依赖它下面的层：
 
-**纯逻辑先在 Node 里测，再抄进 `index.html`。** 几何、解析、指标、打包这类纯函数写在 `core.mjs` / `fit.mjs`，用 `node --test` 测通，然后把同实现的副本抄进 `index.html` 的内联脚本。浏览器端不 import `.mjs` —— 换取的是「双击 `index.html` 就能跑」。代价是两侧要人工同步，写在 AGENTS.md 铁律里。
+| 层 | 位置 | 约束 |
+|---|---|---|
+| 纯函数 | `src/core/` `src/parse/` | 零浏览器 API，Node 直接 import 单测 |
+| 渲染 | `src/render/` | 要 canvas，不碰界面 DOM，颜色与线宽从参数收 |
+| 照片 | `src/photo/` | 要 File / Worker，不碰界面 DOM |
+| 界面 | `src/ui/` | 唯一碰 DOM 的一层 |
+| 装配 | `src/main.mjs` | 事件接线、首屏初始化、把各模块的 hooks 槽位填上 |
+
+每个模块 50–200 行，粒度按「一个 sub-agent 一个 context window 能完整读懂并改对一个文件」定。`index.html` 只有 HTML 结构、`<link>` 与一个 `<script type="module">`。
+
+**纯函数只有一份实现。** 几何、指标、解析、打包、颜色互转写在 `src/core/` 与 `src/parse/`，`node --test` 测它，浏览器 `import` 同一份。
+
+**下层不认识界面。** 渲染层与照片层需要界面配合时由上层注入回调，不自己去调 `showBusy` 或 `renderGrid`。照片入格走 `photoHooks` 的 `onProgress` / `onFilled` / `onSettled`：HEIC 解码只负责把提示语交出去，显示在哪由注入方决定。
+
+**环用分层消，消不掉才用 hooks 槽位。** 两个模块互相需要时，先看能不能把共享的东西下沉到更低的层——`compositeState` 同时是 modal 大图与 9 格导出的入参口，下沉到 `ui/preview.mjs` 就消掉了 `preview ↔ export-bar` 的环。分层解不了才留槽位：被依赖方 `export const xxxHooks = { fn: null }`，依赖方在模块顶层填上。现有两处是 `color-picker/commit.mjs` 的 `commitHooks.updateInputs` 与 `ui/photo-grid.mjs` 的 `gridHooks.photoHooks`（后者不能靠下沉解决，因为把 `photoHooks` 下沉会推翻上一条原则）。槽位默认值取 `null` 而不是空函数：没填时当场抛错，比静默半死好查。
+
+**可变状态挂在对象上。** `src/ui/state.mjs` 导出一个 `state` 对象。ES module 的具名导入是只读绑定，`cropMode = 'keep'` 这类整体赋值会抛 `Assignment to constant variable`；改 `state.cropMode` 是改对象属性，不受限制。尺寸常量跟着用它的模块走（`CELL_MAX` 在 `photo/load.mjs`、`CUSTOM_FULL_SIZE` 在 `render/track-overlay.mjs`），不堆进 `state`。
 
 **渲染路径分三档，互不复用中间产物。** 预览格（小尺寸 canvas，快）、modal 大图（`compositeHighRes` 单格）、导出（`compositeHighRes` 循环 9 格）。大图和导出走同一个合成函数，所以点开看到的就是导出的结果。
 
 ## 模块边界
 
-`core.mjs` / `fit.mjs` 是纯函数，不碰 DOM、不碰 canvas、不读全局状态，参数进结果出。凡是需要 `document` 或 `window` 的逻辑一律留在 `index.html`。这条边界让 `core.mjs` 能在 Node 里无环境依赖地跑测试。
+`src/core/` 与 `src/parse/` 是纯函数，不碰 DOM、不碰 canvas、不读全局状态，参数进结果出 —— 这条边界让它们能在 Node 里无环境依赖地跑测试。例外是 `src/parse/xml.mjs`：GPX / KML / TCX 要 `DOMParser`，它只在浏览器用，不为它写 Node 测试。
+
+`src/render/` 与 `src/photo/` 用浏览器 API（canvas、File、Worker、`document.fonts`）但不碰界面 DOM，`grep getElementById` 在这两个目录下应无输出。要读控件的值就由 `ui` 层读好传进来：`ui/track-panel.mjs` 的 `repaintOverlay()` / `repaintThumb()` 是唯一从 `#trackColor` / `#trackWidth` 取值的地方。
+
+`src/photo/heic-worker.js` 是 classic script，扩展名用 `.js` 且不写 `import` / `export` —— `importScripts` 只存在于 classic worker，而 heic2any 是 UMD 库没有 ESM 版。它里面的库路径相对 worker 脚本自身解析（`../../vendor/`），主线程注入那条相对页面解析（`./vendor/`），两个基准不同。
 
 ## 命名
 
@@ -114,9 +134,10 @@ DOM 取节点统一用 `$ = id => document.getElementById(id)`。
 
 | 没有 | 原因 |
 |---|---|
-| 构建步骤 / 包管理器 | 交付物就是能双击打开的 `index.html` |
+| 构建步骤 / 包管理器 | 没有需要翻译、打包、压缩或从 npm 取的东西——不用 TypeScript、不用 JSX、不用 CSS 预处理器，唯一的第三方库 vendored 在 `vendor/`。零构建换来 DevTools 里看到的就是写下的代码、push 即上线、依赖不随年份腐烂 |
+| 前端框架 | React / Vue 解决的是复杂 DOM 树的状态同步。这里状态只有 `state` 的八个字段，控件面板是写死的 HTML，动态生成的只有 9 个格子和一个文件列表；而真正复杂的输出是 canvas 里的像素，canvas 内部不是 DOM，框架的 diff 管不到那里 |
 | 浅色主题 | 深色是唯一模式，`color-scheme:dark` |
-| 状态管理库 | 全局变量 + 每次变更后调 `updatePreview()` 重画，规模撑得住 |
+| 状态管理库 | `src/ui/state.mjs` 的一个对象 + 每次变更后调 `updatePreview()` 重画，规模撑得住 |
 | 后端 / 账号 / 云存储 | 隐私承诺是产品卖点：照片和轨迹不离开浏览器 |
 | 撤销 / 重做 | 每步操作都可见可逆（移除单格、重新上传、清空重来） |
 | 自定义文字位置拖拽 | 位置 + 对齐两个下拉覆盖了实际需要，避免引入拖拽编辑器 |

@@ -4,10 +4,10 @@
 //   §3.5 导出条状态化、§3.6 加文字卡选格器、§3.8 反馈就近、§3.9 实现约定、第五节 Wave 3 清单，
 //   文案逐字取自第四节文案总表（§4.2 / §4.3 / §4.6 / §4.7）。
 //
-// 做法：读 index.html，切出最后一段有内容的 <script>…</script>（= 应用逻辑），
+// 做法：读 index.html，读 src/ 下全部模块源码（= 应用逻辑），
 // 对这段源码做静态断言。断言统一写成 assert.ok(cond, '规格说明')，失败时只输出规格说明。
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -16,13 +16,21 @@ import assert from 'node:assert/strict';
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HTML = readFileSync(join(REPO_ROOT, 'index.html'), 'utf8');
 
-/** index.html 里最后一段有内容的 <script>…</script> 的内容 = 应用逻辑 */
+/** src/ 下全部模块源码拼接 = 应用逻辑（拆成多模块后自动覆盖新增文件） */
 const JS = (() => {
-  const re = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
-  let last = '';
-  let m;
-  while ((m = re.exec(HTML)) !== null) if (m[1].trim()) last = m[1];
-  return last;
+  const files = [];
+  (function walk(dir) {
+    const entries = readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(mjs|js)$/.test(e.name)) files.push(p);
+    }
+  })(join(REPO_ROOT, 'src'));
+  // 取材自检：扫不到模块时立刻失败，避免断言在空字符串上静默全绿
+  if (files.length === 0) throw new Error('src/ 下没扫到任何模块，取材范围有误');
+  return files.map((f) => readFileSync(f, 'utf8')).join('\n');
 })();
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -113,6 +121,16 @@ function busyCallAnyText(where) {
   return new RegExp(`showBusy\\([\\s\\S]{0,160}?(['"\`])${where}\\1\\s*\\)`);
 }
 
+/** 解码层经回调交出提示语：onProgress(<文案>)。下层不碰界面 DOM，挂载点在注入处声明。 */
+function progressCall(text) {
+  return new RegExp(`onProgress\\s*\\(\\s*(['"\`])${esc(text)}\\1`);
+}
+
+/** 回调注入处声明挂载点：onProgress: text => showBusy(text, <挂载点>) */
+function progressMount(where) {
+  return new RegExp(`onProgress\\s*:[^,}]*showBusy\\([^)]*(['"\`])${where}\\1`);
+}
+
 /** 文案总表逐字文案 */
 const T = {
   busyHeic: '正在把 HEIC 转成 JPG…',       // §4.2 busy（HEIC）
@@ -189,7 +207,7 @@ const BUSY_ROWS = [
     host: null, // 全脚本范围
     text: T.busyHeic,
     where: 'photo',
-    optional: true, // 'photo' 是默认值，允许省略实参
+    viaCallback: true, // 解码层不碰 DOM：文案经 onProgress 交出，挂载点在注入处声明
     spec: '§4.2 / §3.9：HEIC 转换处的 busy 应挂在照片卡（photo），文案逐字为「正在把 HEIC 转成 JPG…」',
   },
   {
@@ -217,6 +235,17 @@ for (const row of BUSY_ROWS) {
       const f = fn(row.host);
       assert.ok(f, `§3.8：应用脚本里应存在函数 ${row.host}`);
       scope = f.body;
+    }
+    if (row.viaCallback) {
+      assert.ok(
+        progressCall(row.text).test(scope),
+        `${row.spec}（提示语应经 onProgress 回调交出）`,
+      );
+      assert.ok(
+        progressMount(row.where).test(JS),
+        `${row.spec}（注入处应落到 showBusy(text, '${row.where}')）`,
+      );
+      return;
     }
     assert.ok(busyCall(row.text, row.where, row.optional).test(scope), row.spec);
   });

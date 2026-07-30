@@ -7,17 +7,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// ───────────────────────── 取材：index.html 的 <style> 块 ─────────────────────────
-// §3.9「断言取材范围」：用 </style> 切分；先剔除 base64 内联字体与注释再扫描。
+// ───────────────── 取材：styles/ 下按 <link> 顺序拼接的全部 CSS ─────────────────
+// index.html 里 <link rel=stylesheet> 的先后就是级联顺序，取材照它拼接，与浏览器所见一致。
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HTML_PATH = path.join(ROOT, 'index.html');
 const HTML = fs.readFileSync(HTML_PATH, 'utf8');
 
-const STYLE = [...HTML.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
-  .map((m) => m[1])
+const CSS_HREFS = [...HTML.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/gi)].map((m) => m[1]);
+const STYLE = CSS_HREFS
+  .map((href) => fs.readFileSync(path.join(ROOT, href), 'utf8'))
   .join('\n')
   .replace(/url\(\s*['"]?data:[^)]*\)/gi, 'url(INLINE_FONT)')
   .replace(/\/\*[\s\S]*?\*\//g, ' ');
+
+// 取材自检：扫不到 link 或读到空内容时立刻失败，避免断言在空字符串上静默全绿
+if (CSS_HREFS.length === 0) throw new Error('index.html 里没扫到任何 <link rel=stylesheet>，取材范围有误');
+if (STYLE.trim().length === 0) throw new Error(`styles/ 下读到的 CSS 为空（扫到 ${CSS_HREFS.length} 个 link），取材范围有误`);
 
 // ───────────────────────── CSS 规则解析（容忍空格与属性顺序） ─────────────────────────
 /** 拆成 { selector, body } 列表；@media / @keyframes 的 prelude 自动跳过，其内层规则照常收录。 */

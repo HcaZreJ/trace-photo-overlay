@@ -12,11 +12,33 @@ const RAW = fs.readFileSync(HTML_FILE, 'utf8');
 const README = fs.readFileSync(README_FILE, 'utf8');
 const HTML = htmlBlock(RAW);
 
-/* ---------- 取材：`</style>` 之后、剔除 <script> 与注释后的 HTML 块 ---------- */
+/* ---------- 取材：index.html 与 src/ 下全部模块的源码并集 ----------
+   面向用户的文案有两个来源：静态写在 HTML 里的，和由 JS 动态生成控件时写在模块源码里的
+   （例如指标行的 placeholder）。「某句文案逐字出现 / 不出现」这类断言必须查这个并集，
+   否则文案搬进模块后正面断言查不到、负面断言变成假阴性。 */
+const ALL_SOURCE = [RAW, ...srcModules()].join('\n');
+
+function srcModules() {
+  const dir = new URL('../../src/', import.meta.url);
+  const out = [];
+  (function walk(d) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = new URL(e.name + (e.isDirectory() ? '/' : ''), d);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(mjs|js)$/.test(e.name)) out.push(fs.readFileSync(p, 'utf8'));
+    }
+  })(dir);
+  if (out.length === 0) throw new Error('src/ 下没扫到任何模块，取材范围有误');
+  return out;
+}
+
+/* ---------- 取材：<body> 内容，剔除 <script> 与注释后的 HTML 块 ---------- */
 
 function htmlBlock(raw) {
-  const i = raw.indexOf('</style>');
-  let s = i >= 0 ? raw.slice(i + '</style>'.length) : raw;
+  const m = /<body[^>]*>([\s\S]*)<\/body>/i.exec(raw);
+  // 取材自检：扫不到 body 时立刻失败，避免退化成整个文档让元素层级判断错乱
+  if (!m) throw new Error('index.html 里没扫到 <body>…</body>，取材范围有误');
+  let s = m[1];
   s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
   s = s.replace(/<style[\s\S]*?<\/style>/gi, '');
   s = s.replace(/<!--[\s\S]*?-->/g, '');
@@ -536,11 +558,11 @@ test('wave2_轨迹解析失败提示对读屏用户可见', () => {
 test('wave2_预览格title改为查看点开后的大图', () => {
   // §4.1 预览格 title —— 该文案由 updatePreview() 里的 c.title 写出，故在整份文件上断言。
   assert.ok(
-    RAW.includes('查看点开后的大图'),
+    ALL_SOURCE.includes('查看点开后的大图'),
     '§4.1：预览格的 title 应为「查看点开后的大图」',
   );
   assert.ok(
-    !RAW.includes('点击看点进去的完整图'),
+    !ALL_SOURCE.includes('点击看点进去的完整图'),
     '§4.1：预览格 title 的旧文案「点击看点进去的完整图」应替换掉',
   );
 });
@@ -571,11 +593,11 @@ test('wave2_加文字卡开关行与输入框文案逐字一致', () => {
   );
 
   assert.ok(
-    norm(RAW).includes(COPY.metricsHint),
+    norm(ALL_SOURCE).includes(COPY.metricsHint),
     `§4.4：指标组辅注应逐字为「${COPY.metricsHint}」`,
   );
   assert.ok(
-    RAW.includes(`placeholder="${COPY.phMetric}"`),
+    ALL_SOURCE.includes(`placeholder="${COPY.phMetric}"`),
     `§4.4：指标值输入的 placeholder 应逐字为「${COPY.phMetric}」`,
   );
 });

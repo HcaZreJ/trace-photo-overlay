@@ -4,25 +4,12 @@
 // 这一份是唯一能守住「换行由 CSS 声明承载、不由剩余宽度决定」的验收工具。
 //
 // 找不到 Chrome 时整组跳过——仓库没有 CI，测试只在本地跑。
+//
+// 探针页写在仓库根目录并经本地静态服务器交给 Chrome：相对路径的外链资源解析得到，
+// ES module 的 import 也拿得到正确的 Content-Type。
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const INDEX = join(ROOT, 'index.html');
-
-const CHROME_CANDIDATES = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-];
-const CHROME = CHROME_CANDIDATES.find(p => existsSync(p));
+import { CHROME, renderWithProbe } from './helpers/browser.mjs';
 
 /* 声明为单行的容器。这些选择器的子元素必须全部落在同一条视觉行上；
    落到第二行 = 发生了宽度溢出换行 = 布局回归。
@@ -33,7 +20,7 @@ const SINGLE_ROW = [
 ];
 
 const PROBE = `
-<script>
+<script type="module">
 (function(){
   // 强制展开所有条件显示的区块，让每一行都参与布局
   var tb = document.getElementById('trackBody'); if (tb) tb.classList.add('show');
@@ -113,32 +100,18 @@ const PROBE = `
 `;
 
 function measure(width) {
-  const html = readFileSync(INDEX, 'utf8').replace(
-    '</body>',
-    PROBE.replace('__SINGLE_ROW__', JSON.stringify(SINGLE_ROW)) + '</body>',
-  );
-  const tmp = join(tmpdir(), `tpo-layout-${width}-${process.pid}.html`);
-  writeFileSync(tmp, html);
-  try {
-    const dom = execFileSync(CHROME, [
-      '--headless', '--disable-gpu', '--no-sandbox', '--hide-scrollbars',
-      `--window-size=${width},3200`, '--virtual-time-budget=4000',
-      '--dump-dom', 'file://' + tmp,
-    ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
-    const m = dom.match(/<pre id="__geom">([\s\S]*?)<\/pre>/);
-    assert.ok(m, '几何探针没有产出结果，检查 Chrome 是否正常渲染了 index.html');
-    return JSON.parse(m[1]
-      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-      .replace(/&amp;/g, '&'));
-  } finally {
-    rmSync(tmp, { force: true });
-  }
+  return renderWithProbe({
+    probe: PROBE.replace('__SINGLE_ROW__', JSON.stringify(SINGLE_ROW)),
+    resultId: '__geom',
+    viewport: `${width},3200`,
+    budget: 4000,
+  });
 }
 
 const shots = {};
-before(() => {
+before(async () => {
   if (!CHROME) return;
-  for (const w of [1440, 760]) shots[w] = measure(w);
+  for (const w of [1440, 760]) shots[w] = await measure(w);
 });
 
 for (const width of [1440, 760]) {

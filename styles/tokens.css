@@ -1,0 +1,14 @@
+:root{
+  --bg:#0d100e; --panel:#161b18; --line:#28302b; --fg:#e8efea; --dim:#8b968f;
+  --accent:#4ade80; --accent-strong:#22a35a; --accent2:#fb923c; --danger:#f87171;
+  --radius:14px; --card-max:520px; color-scheme:dark;
+  /* 字阶：header 之外只有标题 / 正文 / 辅注三阶 */
+  --fs-title:15px; --fs-body:13px; --fs-note:12px;
+  /* 间距阶梯。关键比值是 --sp-field 对 --sp-group = 2×：子组之间没有边框，
+     分组完全靠间距承载。步骤卡之间的分组由边框与背景承载，间距不再重复表达同一件事。 */
+  --sp-label:6px; --sp-inline:8px; --sp-field:12px; --sp-group:24px; --sp-card:20px;
+  /* 控件行栅格的标签列宽，容得下最长的 label「透明度」 */
+  --label-w:52px;
+  /* 组件样式别名，复用现有 CSS */
+  --card:var(--panel); --border:var(--line); --text:var(--fg); --sub:var(--dim); --muted:#6b746e;
+}
