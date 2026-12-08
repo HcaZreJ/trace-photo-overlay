@@ -1,6 +1,6 @@
 // wave3 完整测试 —— index.html 的应用 <script> 块（JS 接线）
 //
-// 依据 .claude/plans/ui-hierarchy-redesign.md：
+// 依据 git show bcaf51d:.claude/plans/ui-hierarchy-redesign.md：
 //   §3.5 导出条状态化、§3.6 加文字卡选格器、§3.8 反馈就近、§3.9 实现约定、第五节 Wave 3 清单，
 //   文案逐字取自第四节文案总表（§4.2 / §4.3 / §4.6 / §4.7）。
 //

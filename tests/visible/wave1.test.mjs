@@ -1,5 +1,5 @@
 // Wave 1 · index.html 的 <style> 块 —— 代表性用例
-// 规格来源：.claude/plans/ui-hierarchy-redesign.md §3.1 / §3.2 / §3.9
+// 规格来源：git show bcaf51d:.claude/plans/ui-hierarchy-redesign.md §3.1 / §3.2 / §3.9
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
