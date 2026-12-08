@@ -1,5 +1,5 @@
 // wave2 · index.html 的 HTML 块 + README.md —— 结构与文案验收（可见样例）
-// 规格来源：.claude/plans/ui-hierarchy-redesign.md §2 信息层级、§3.3 步骤卡标题行、
+// 规格来源：git show bcaf51d:.claude/plans/ui-hierarchy-redesign.md §2 信息层级、§3.3 步骤卡标题行、
 //           §3.5 导出条、§3.9 实现约定、§4 文案总表（逐字）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

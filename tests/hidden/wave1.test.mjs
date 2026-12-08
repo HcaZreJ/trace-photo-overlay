@@ -1,5 +1,5 @@
 // Wave 1 · index.html 的 <style> 块 —— 全量校验
-// 规格来源：.claude/plans/ui-hierarchy-redesign.md §3.1 颜色语义与去色清单 / §3.2 字阶 /
+// 规格来源：git show bcaf51d:.claude/plans/ui-hierarchy-redesign.md §3.1 颜色语义与去色清单 / §3.2 字阶 /
 //           §3.4 间距 / §3.9 实现约定（字号白名单、新增类名、断言取材范围）
 import test from 'node:test';
 import assert from 'node:assert/strict';

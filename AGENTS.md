@@ -6,12 +6,11 @@
 
 | 文件 | 内容 |
 |---|---|
-| `PROJECT.md` | 项目目的、功能清单与状态、核心数据结构、模块地图 |
+| `PROJECT.md` | 项目目的、功能清单、核心数据结构、模块地图 |
 | `PATTERNS.md` | 架构原则、模块边界、命名与代码模式、刻意省略的设计 |
 | `TECHSTACK.md` | 语言与运行时、依赖、目录结构、浏览器 API、CSS token 与组件类名 |
 | `DEVFLOW.md` | 本地运行、测试、部署、分支工作流 |
 | `.claude/plans/*.md` | 跨 session 的权威设计文档。开工前先看有没有 Status 非 Completed 的 plan |
-| `BACKLOG.md` | 当前 session 的任务板，任务全部验收后清空 |
 
 ## 文档内容契约
 
